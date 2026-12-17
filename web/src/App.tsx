@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { upload, type UploadResponse } from './api'
+import { AskPanel } from './components/AskPanel'
 import { SearchPanel } from './components/SearchPanel'
 
 export function App() {
@@ -105,6 +106,11 @@ export function App() {
           )}
         </section>
       )}
+      <AskPanel
+        documentId={uploaded?.document_id ?? null}
+        filename={uploaded?.filename ?? null}
+      />
+
       <SearchPanel
         documentId={uploaded?.document_id ?? null}
         filename={uploaded?.filename ?? null}

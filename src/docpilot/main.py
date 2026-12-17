@@ -5,6 +5,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated
 
+import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -12,6 +13,7 @@ from sqlalchemy.orm import Session
 from docpilot.db import SessionLocal, get_db, save_document
 from docpilot.services.embedding_service import get_embedding_provider
 from docpilot.services.pdf_service import extract_page_chunks
+from docpilot.services.qa_service import answer_question
 from docpilot.services.retrieval_service import RetrievalMode, retrieve_chunks
 
 app = FastAPI()
@@ -126,4 +128,56 @@ def search_documents(
         query=payload.query,
         mode=payload.mode,
         results=[SearchHit(**asdict(hit)) for hit in hits],
+    )
+
+
+class AskRequest(BaseModel):
+        question: str = Field(..., min_length=1)
+        top_k: int = Field(default=5, ge=1, le=20)
+        document_id: str | None = None
+        mode: RetrievalMode = "vector"
+
+
+class CitationResponse(BaseModel):
+    document_id: str
+    filename: str
+    page_number: int
+    section: str
+    label: str
+
+
+class AskResponse(BaseModel):
+    question: str
+    answer: str
+    citations: list[CitationResponse]
+    sources: list[SearchHit]
+    grounded: bool
+    mode: RetrievalMode
+
+
+@app.post("/ask", response_model=AskResponse)
+def ask_question(
+    payload: AskRequest,
+    session: Annotated[Session, Depends(require_db)],
+) -> AskResponse:
+    try:
+        result = answer_question(
+            session,
+            payload.question,
+            top_k=payload.top_k,
+            document_id=payload.document_id,
+            mode=payload.mode,
+        )
+    except (RuntimeError, ValueError) as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise HTTPException(status_code=502, detail=f"LLM request failed: {exc}") from exc
+
+    return AskResponse(
+        question=result.question,
+        answer=result.answer,
+        citations=[CitationResponse(**asdict(c)) for c in result.citations],
+        sources=[SearchHit(**asdict(hit)) for hit in result.sources],
+        grounded=result.grounded,
+        mode=result.mode,
     )

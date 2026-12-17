@@ -38,6 +38,30 @@ export interface SearchResponse {
   results: SearchHit[]
 }
 
+export interface AskRequest {
+  question: string
+  top_k?: number
+  document_id?: string | null
+  mode?: RetrievalMode
+}
+
+export interface Citation {
+  document_id: string
+  filename: string
+  page_number: number
+  section: string
+  label: string
+}
+
+export interface AskResponse {
+  question: string
+  answer: string
+  citations: Citation[]
+  sources: SearchHit[]
+  grounded: boolean
+  mode: RetrievalMode
+}
+
 async function parseResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
     let message = `Request failed (${res.status} ${res.statusText})`
@@ -78,4 +102,13 @@ export async function search(req: SearchRequest): Promise<SearchResponse> {
     body: JSON.stringify(req),
   })
   return parseResponse<SearchResponse>(res)
+}
+
+export async function ask(req: AskRequest): Promise<AskResponse> {
+  const res = await fetch('/api/ask', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(req),
+  })
+  return parseResponse<AskResponse>(res)
 }
