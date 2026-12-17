@@ -16,23 +16,34 @@
 // 	log.Fatal(http.ListenAndServe(":8000", nil))
 // }
 
-
 package main
 
 import (
-	"fmt"
 	"log"
+	"net/http"
+	"os"
 
+	"docpilot/internal/api"
 	"docpilot/internal/client"
 )
 
 func main() {
-	rag := client.New("http://localhost:8000")
+	port := envOrDefault("PORT", "8080")
+	ragURL := envOrDefault("RAG_BASE_URL", "http://localhost:8000")
 
-	body, err := rag.Health()
-	if err != nil {
+	rag := client.New(ragURL)
+	srv := api.NewServer(rag)
+
+	addr := ":" + port
+	log.Printf("DocPilot Go API listening on %s (RAG: %s)", addr, ragURL)
+	if err := http.ListenAndServe(addr, srv); err != nil {
 		log.Fatal(err)
 	}
+}
 
-	fmt.Println(string(body))
+func envOrDefault(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
 }

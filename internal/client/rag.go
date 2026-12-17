@@ -1,27 +1,83 @@
 package client
 
 import (
+	"bytes"
+	"context"
+	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
+	"time"
 )
 
 type RAGClient struct {
-	BaseURL string
+	BaseURL    string
+	HTTPClient *http.Client
 }
 
 func New(baseURL string) *RAGClient {
 	return &RAGClient{
 		BaseURL: baseURL,
+		HTTPClient: &http.Client{
+			Timeout: 30 * time.Second,
+		},
 	}
 }
 
 func (c *RAGClient) Health() ([]byte, error) {
-	resp, err := http.Get(c.BaseURL + "/healthz")
+	resp, err := c.HTTPClient.Get(c.BaseURL + "/healthz")
 	if err != nil {
 		return nil, err
 	}
-
 	defer resp.Body.Close()
 
 	return io.ReadAll(resp.Body)
+}
+
+func (c *RAGClient) Upload(ctx context.Context, filename string, file io.Reader) (int, []byte, error) {
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+
+	part, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		return 0, nil, fmt.Errorf("create form file: %w", err)
+	}
+	if _, err := io.Copy(part, file); err != nil {
+		return 0, nil, fmt.Errorf("copy file: %w", err)
+	}
+	if err := mw.Close(); err != nil {
+		return 0, nil, fmt.Errorf("close multipart writer: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/upload", &buf)
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, body, err
+}
+
+func (c *RAGClient) Search(ctx context.Context, payload []byte) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/search", bytes.NewReader(payload))
+	if err != nil {
+		return 0, nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return 0, nil, err
+	}
+	defer resp.Body.Close()
+
+	body, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, body, err
 }
