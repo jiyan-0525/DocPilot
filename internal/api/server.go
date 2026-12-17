@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -40,6 +41,7 @@ func NewServerWithMaxUpload(rag *client.RAGClient, maxUploadBytes int64) *Server
 	s.mux.HandleFunc("POST /upload", s.handleUpload)
 	s.mux.HandleFunc("POST /documents", s.handleUpload)
 	s.mux.HandleFunc("POST /search", s.handleSearch)
+	s.mux.HandleFunc("POST /ask", s.handleAsk)
 	return s
 }
 
@@ -121,6 +123,18 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	s.forwardJSON(w, r, s.rag.Search)
+}
+
+func (s *Server) handleAsk(w http.ResponseWriter, r *http.Request) {
+	s.forwardJSON(w, r, s.rag.Ask)
+}
+
+func (s *Server) forwardJSON(
+	w http.ResponseWriter,
+	r *http.Request,
+	forward func(ctx context.Context, payload []byte) (int, []byte, error),
+) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxSearchBodyBytes)
 
 	payload, err := io.ReadAll(r.Body)
@@ -128,7 +142,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		var maxErr *http.MaxBytesError
 		if errors.As(err, &maxErr) {
 			writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
-				"detail": "search request body too large",
+				"detail": "request body too large",
 			})
 			return
 		}
@@ -144,7 +158,7 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, body, err := s.rag.Search(r.Context(), payload)
+	status, body, err := forward(r.Context(), payload)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{
 			"detail": "RAG service unreachable",

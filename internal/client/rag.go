@@ -19,7 +19,7 @@ func New(baseURL string) *RAGClient {
 	return &RAGClient{
 		BaseURL: baseURL,
 		HTTPClient: &http.Client{
-			Timeout: 30 * time.Second,
+			Timeout: 120 * time.Second,
 		},
 	}
 }
@@ -66,7 +66,15 @@ func (c *RAGClient) Upload(ctx context.Context, filename string, file io.Reader)
 }
 
 func (c *RAGClient) Search(ctx context.Context, payload []byte) (int, []byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/search", bytes.NewReader(payload))
+	return c.postJSON(ctx, "/search", payload)
+}
+
+func (c *RAGClient) Ask(ctx context.Context, payload []byte) (int, []byte, error) {
+	return c.postJSON(ctx, "/ask", payload)
+}
+
+func (c *RAGClient) postJSON(ctx context.Context, path string, payload []byte) (int, []byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+path, bytes.NewReader(payload))
 	if err != nil {
 		return 0, nil, err
 	}

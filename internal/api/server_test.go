@@ -162,3 +162,32 @@ func TestSearchForwardsJSON(t *testing.T) {
 		t.Errorf("unexpected forwarded body: %s", gotBody)
 	}
 }
+
+func TestAskForwardsJSON(t *testing.T) {
+	var gotBody string
+	rag := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ask" {
+			t.Errorf("unexpected path: %s", r.URL.Path)
+		}
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"question":"hi","answer":"hello [p. 1]","citations":[],"sources":[],"grounded":true,"mode":"vector"}`))
+	}))
+	defer rag.Close()
+
+	srv := NewServer(client.New(rag.URL))
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/ask", strings.NewReader(`{"question":"hi","mode":"vector"}`))
+	req.Header.Set("Content-Type", "application/json")
+	srv.ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())
+	}
+	if gotBody != `{"question":"hi","mode":"vector"}` {
+		t.Errorf("unexpected forwarded body: %s", gotBody)
+	}
+}
