@@ -6,7 +6,9 @@ create the pgvector-specific schema (extension/index); apply the migration
 to the database before using these models against PostgreSQL.
 """
 
+import math
 import os
+import re
 import uuid
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
@@ -21,11 +23,13 @@ from sqlalchemy import (
     Text,
     create_engine,
     func,
+    select,
 )
 from sqlalchemy.orm import (
     DeclarativeBase,
     Mapped,
     Session,
+    joinedload,
     mapped_column,
     relationship,
     sessionmaker,
@@ -125,21 +129,149 @@ def save_document(
     filename: str,
     storage_path: str,
     page_chunks: Sequence[tuple[int, str]],
+    embeddings: Sequence[Sequence[float]] | None = None,
 ) -> Document:
     """Persist a Document and its ``(page_number, content)`` chunks.
 
     The caller owns the transaction (commit/rollback on ``session``).
-    Embeddings are left NULL until the embedding phase runs.
+    When ``embeddings`` is provided, it must match ``page_chunks`` in length;
+    each chunk's ``embedding`` is populated and ``document.status`` is set to
+    ``"indexed"``. Otherwise embeddings remain NULL and status is ``"extracted"``.
     """
-    document = Document(filename=filename, storage_path=storage_path)
+    if embeddings is not None and len(embeddings) != len(page_chunks):
+        raise ValueError(
+            f"embeddings length ({len(embeddings)}) must match "
+            f"page_chunks length ({len(page_chunks)})"
+        )
+
+    status = "indexed" if embeddings is not None else "extracted"
+    document = Document(
+        filename=filename,
+        storage_path=storage_path,
+        status=status,
+    )
     for chunk_index, (page_number, content) in enumerate(page_chunks):
+        vector = list(embeddings[chunk_index]) if embeddings is not None else None
         document.chunks.append(
             DocumentChunk(
                 chunk_index=chunk_index,
                 page_number=page_number,
                 content=content,
+                embedding=vector,
             )
         )
     session.add(document)
     session.flush()
     return document
+
+
+def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
+    dot = sum(x * y for x, y in zip(a, b, strict=True))
+    norm_a = math.sqrt(sum(x * x for x in a))
+    norm_b = math.sqrt(sum(y * y for y in b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / (norm_a * norm_b)
+
+
+def _to_float_list(raw: object) -> list[float]:
+    if isinstance(raw, str):
+        stripped = raw.strip().strip("[]")
+        if not stripped:
+            return []
+        return [float(part) for part in stripped.split(",")]
+    return [float(x) for x in raw]  # type: ignore[union-attr]
+
+
+def search_chunks_by_vector(
+    session: Session,
+    query_embedding: Sequence[float],
+    *,
+    top_k: int = 5,
+    document_id: str | None = None,
+) -> list[tuple[DocumentChunk, float]]:
+    """Return top-k ``(DocumentChunk, cosine_similarity)`` ordered by similarity.
+
+    Uses pgvector's native ``cosine_distance`` (``<=>``) on PostgreSQL, and
+    falls back to in-Python cosine similarity on non-PostgreSQL dialects (such
+    as SQLite in unit tests).
+    """
+    if top_k <= 0:
+        return []
+
+    query_vec = [float(x) for x in query_embedding]
+    bind = session.get_bind()
+    dialect_name = bind.dialect.name if bind is not None else ""
+
+    if dialect_name == "postgresql":
+        distance = DocumentChunk.embedding.cosine_distance(query_vec)
+        stmt = (
+            select(DocumentChunk, distance.label("distance"))
+            .options(joinedload(DocumentChunk.document))
+            .where(DocumentChunk.embedding.is_not(None))
+        )
+        if document_id is not None:
+            stmt = stmt.where(DocumentChunk.document_id == document_id)
+        stmt = stmt.order_by(distance).limit(top_k)
+        rows = session.execute(stmt).all()
+        return [(chunk, 1.0 - float(dist)) for chunk, dist in rows]
+
+    # Fallback for SQLite / non-PostgreSQL test sessions.
+    stmt = (
+        select(DocumentChunk)
+        .options(joinedload(DocumentChunk.document))
+        .where(DocumentChunk.embedding.is_not(None))
+    )
+    if document_id is not None:
+        stmt = stmt.where(DocumentChunk.document_id == document_id)
+    chunks = session.scalars(stmt).all()
+
+    scored = [
+        (chunk, _cosine_similarity(query_vec, _to_float_list(chunk.embedding)))
+        for chunk in chunks
+    ]
+    scored.sort(key=lambda pair: pair[1], reverse=True)
+    return scored[:top_k]
+
+
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def search_chunks_by_keyword(
+    session: Session,
+    query: str,
+    *,
+    top_k: int = 5,
+    document_id: str | None = None,
+) -> list[tuple[DocumentChunk, float]]:
+    """Return top-k ``(DocumentChunk, score)`` using case-insensitive term overlap."""
+    if top_k <= 0:
+        return []
+
+    query_terms = set(_WORD_RE.findall(query.lower()))
+    if not query_terms:
+        return []
+
+    stmt = select(DocumentChunk).options(joinedload(DocumentChunk.document))
+    if document_id is not None:
+        stmt = stmt.where(DocumentChunk.document_id == document_id)
+    chunks = session.scalars(stmt).all()
+
+    scored: list[tuple[DocumentChunk, float]] = []
+    for chunk in chunks:
+        chunk_tokens = _WORD_RE.findall(chunk.content.lower())
+        if not chunk_tokens:
+            continue
+        chunk_term_set = set(chunk_tokens)
+        matched = query_terms & chunk_term_set
+        if not matched:
+            continue
+        # Coverage of unique query terms plus mild term-frequency tie-breaker.
+        coverage = len(matched) / len(query_terms)
+        tf_bonus = sum(chunk_tokens.count(term) for term in matched) / (
+            len(chunk_tokens) + 10.0
+        )
+        scored.append((chunk, coverage + tf_bonus))
+
+    scored.sort(key=lambda pair: pair[1], reverse=True)
+    return scored[:top_k]
