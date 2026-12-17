@@ -1,3 +1,4 @@
+import asyncio
 import os
 from collections.abc import Iterator
 from dataclasses import asdict
@@ -63,11 +64,10 @@ def healthz():
 
 
 @app.post("/upload")
-async def upload_pdf(file: UploadFile = File(...)):
+async def upload_pdf(file: Annotated[UploadFile, File(...)]):
     filepath = UPLOAD_DIR / file.filename
-
-    with open(filepath, "wb") as f:
-        f.write(await file.read())
+    content = await file.read()
+    await asyncio.to_thread(filepath.write_bytes, content)
 
     pages, text, page_chunks = extract_page_chunks(str(filepath))
 
