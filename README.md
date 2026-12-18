@@ -179,7 +179,7 @@ docs/              Development plan, dated notes (e.g. docs/15.12.2026.md), and 
 | Database | PostgreSQL + pgvector |
 | ORM | SQLAlchemy (Python service; schema source of truth is `migrations/001_init.sql`) |
 | Cloud | Microsoft Azure (Container Apps, Container Registry, Container Instances) |
-| CI/CD | GitHub Actions |
+| CI/CD | GitHub Actions (CI) & Azure DevOps Pipelines (CI/CD) |
 | Containers | Docker |
 | MCP | Model Context Protocol (`FastMCP` / Python SDK, planned) |
 
