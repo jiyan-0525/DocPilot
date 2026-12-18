@@ -10,7 +10,7 @@
 [![TypeScript](https://img.shields.io/badge/TypeScript-3178C6.svg?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL%20%28pgvector%29-4169E1.svg?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
 [![Docker](https://img.shields.io/badge/Docker-2496ED.svg?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com)
-[![Cloud](https://img.shields.io/badge/%20Cloud-4285F4?style=flat-square&logo=cloudflare&logoColor=white)](https://cloud.io)
+[![Azure](https://img.shields.io/badge/Microsoft%20Azure-0078D4.svg?style=flat-square&logo=microsoftazure&logoColor=white)](https://azure.microsoft.com)
 <!--[![Scaleway](https://img.shields.io/badge/Scaleway-4F0599?style=flat-square&logo=scaleway&logoColor=white)](https://www.scaleway.com)-->
 <!--[![DigitalOcean](https://img.shields.io/badge/DigitalOcean-0080FF?style=flat-square&logo=digitalocean&logoColor=white)](https://www.digitalocean.com)-->
 
@@ -30,7 +30,7 @@ DocPilot is a portfolio project that demonstrates:
 - Python RAG services (parsing, chunking, retrieval, generation)
 - TypeScript web UI (planned; see Phase 7 in the [development plan](DEV_PLAN.md)
 - PostgreSQL + pgvector for vector search
-- Docker, CI/CD, and cloud deployment (Scaleway)
+- Docker, CI/CD, and cloud deployment (Microsoft Azure)
 
 ## Demo
 
@@ -81,7 +81,7 @@ Python RAG Service (src/docpilot) parse, chunk, embed, retrieve, generate
  │
  ├── PostgreSQL + pgvector        document metadata, chunks, vectors
  ├── Local storage (uploads/)     raw PDFs (object storage later)
- └── LLM / embedding API          Scaleway Generative APIs
+ └── LLM / embedding API          Gemini / OpenAI-compatible APIs
 ```
 
 | Layer | Language | Responsibility |
@@ -178,7 +178,7 @@ docs/              Development plan, dated notes (e.g. docs/15.12.2026.md), and 
 | Chunking | LangChain Text Splitters |
 | Database | PostgreSQL + pgvector |
 | ORM | SQLAlchemy (Python service; schema source of truth is `migrations/001_init.sql`) |
-| Cloud | Scaleway |
+| Cloud | Microsoft Azure (Container Apps, Container Registry, Container Instances) |
 | CI/CD | GitHub Actions |
 | Containers | Docker |
 | MCP | Model Context Protocol (`FastMCP` / Python SDK, planned) |
