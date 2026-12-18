@@ -191,6 +191,19 @@ az containerapp update -n docpilot-rag -g rg-docpilot \
 - Move `docpilot-api` and `docpilot-rag` to private networking inside a
   standard (non-Express) VNet-integrated Container Apps environment.
 
+### Pause / Resume PostgreSQL (Save Student Credits)
+The three Container Apps scale to zero automatically when idle, while
+`docpilot-pg` (ACI) runs 24/7. Pause it when not in use to stop ACI billing:
+
+```bash
+az container stop -g rg-docpilot -n docpilot-pg   # Pause billing
+az container start -g rg-docpilot -n docpilot-pg  # Resume running
+```
+
+> Note: Because `docpilot-pg` uses ephemeral container storage, stopping and
+> starting it resets the database; re-apply `migrations/001_init.sql` and
+> re-upload PDFs after resuming.
+
 ### Teardown (Save Student Credits)
 ```bash
 az group delete --name rg-docpilot --yes --no-wait
