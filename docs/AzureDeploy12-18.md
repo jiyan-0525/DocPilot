@@ -45,6 +45,15 @@ docpilot-pg (Azure Container Instances, pgvector/pgvector:pg16)
 | `docpilot-rag` | Azure Container App | Python FastAPI RAG service (`0.5` vCPU / `1.0Gi`) |
 | `docpilot-pg` | Azure Container Instance | PostgreSQL 16 + `pgvector` (`1` vCPU / `1.5Gi`, port `5432`) |
 
+### Why Azure Container Registry (ACR) Instead of Docker Hub
+
+- **Enterprise alignment:** Using a private Azure Container Registry is the
+  standard production pattern for Azure workloads rather than pulling
+  application images from public Docker Hub.
+- **Faster & more reliable pulls:** `docpilotacr2026de` is co-located with
+  `docpilot-env` in `germanywestcentral`, providing low-latency private pulls
+  without hitting Docker Hub's free-tier rate limits.
+
 ## What Changed in the Repository
 
 - **`Dockerfile.api`** — Multi-stage build (`golang:1.26-alpine` → `alpine:3.21`)
