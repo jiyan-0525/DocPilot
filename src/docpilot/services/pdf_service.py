@@ -1,4 +1,4 @@
-import fitz
+import pymupdf
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 
@@ -18,7 +18,7 @@ def extract_page_chunks(
     list of ``(page_number, chunk_text)`` pairs (1-based page numbers), so
     every chunk keeps the page it came from for citations and storage.
     """
-    with fitz.open(filepath) as doc:
+    with pymupdf.open(filepath) as doc:
         page_texts = [
             (page_number, page.get_text())
             for page_number, page in enumerate(doc, start=1)

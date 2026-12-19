@@ -1,21 +1,3 @@
-// package main
-
-// import (
-// 	"fmt"
-// 	"log"
-// 	"net/http"
-// )
-
-// func healthz(w http.ResponseWriter, r *http.Request) {
-// 	fmt.Fprintln(w, "OK")
-// }
-
-// func main() {
-// 	http.HandleFunc("/healthz", healthz)
-// 	log.Println("Starting server on :8000")
-// 	log.Fatal(http.ListenAndServe(":8000", nil))
-// }
-
 package main
 
 import (

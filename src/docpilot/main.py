@@ -67,7 +67,13 @@ def healthz():
 
 @app.post("/upload")
 async def upload_pdf(file: Annotated[UploadFile, File(...)]):
-    filepath = UPLOAD_DIR / file.filename
+    filename = Path(file.filename or "").name
+    if not filename or filename in {".", ".."}:
+        raise HTTPException(status_code=400, detail="Invalid filename")
+
+    filepath = UPLOAD_DIR / filename
+    if not filepath.resolve().is_relative_to(UPLOAD_DIR.resolve()):
+        raise HTTPException(status_code=400, detail="Invalid filename")
     content = await file.read()
     await asyncio.to_thread(filepath.write_bytes, content)
 
@@ -88,7 +94,7 @@ async def upload_pdf(file: Annotated[UploadFile, File(...)]):
         with SessionLocal() as session:
             document = save_document(
                 session,
-                filename=file.filename,
+                filename=filename,
                 storage_path=str(filepath),
                 page_chunks=page_chunks,
                 embeddings=embeddings,
@@ -98,7 +104,7 @@ async def upload_pdf(file: Annotated[UploadFile, File(...)]):
             embedded = embeddings is not None
 
     return {
-        "filename": file.filename,
+        "filename": filename,
         "saved_to": str(filepath),
         "pages": pages,
         "chunks": len(page_chunks),
@@ -132,10 +138,10 @@ def search_documents(
 
 
 class AskRequest(BaseModel):
-        question: str = Field(..., min_length=1)
-        top_k: int = Field(default=5, ge=1, le=20)
-        document_id: str | None = None
-        mode: RetrievalMode = "vector"
+    question: str = Field(..., min_length=1)
+    top_k: int = Field(default=5, ge=1, le=20)
+    document_id: str | None = None
+    mode: RetrievalMode = "vector"
 
 
 class CitationResponse(BaseModel):

@@ -31,7 +31,14 @@ func (c *RAGClient) Health() ([]byte, error) {
 	}
 	defer resp.Body.Close()
 
-	return io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return body, fmt.Errorf("rag health check returned status %d", resp.StatusCode)
+	}
+	return body, nil
 }
 
 func (c *RAGClient) Upload(ctx context.Context, filename string, file io.Reader) (int, []byte, error) {

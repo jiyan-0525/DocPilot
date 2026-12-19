@@ -18,17 +18,17 @@
 <br />
 <!-- ![DocPilot UI Overview](docs/images/ui-overview.png) -->
 </div>
-DocPilot is a RAG (retrieval-augmented generation) system for PDF documents. It has a Go API for uploads and metadata, a Python service that parses and chunks the text, and PostgreSQL with pgvector for semantic search. A planned TypeScript web UI will let users upload documents and ask questions. Every answer cites the page and section it came from, so you can check the source instead of trusting the model. Upload and text extraction work today; chunking, retrieval, and question answering are in progress (see [Status](#status)).
+DocPilot is a RAG (retrieval-augmented generation) system for PDF documents. It combines a Go API gateway for upload validation and routing, a Python FastAPI service for PDF parsing, chunking, embeddings, retrieval, and question answering, a React/TypeScript web UI, and PostgreSQL with pgvector for semantic search. Every answer cites the page and section it came from, so you can verify the source instead of trusting the model.
 
-> **Latest update — 15.12.2026:** SQLAlchemy has been added to the Python service (`src/docpilot/db.py`). `/upload` now persists documents and page-numbered chunks to PostgreSQL + pgvector when `DATABASE_URL` is set. See [docs/15.12.2026.md](docs/15.12.2026.md) for what changed, how to run it, and how it was verified.
+> **Latest update — 18.12.2026:** DocPilot is containerized and deployed end-to-end on Microsoft Azure (Container Apps + ACI pgvector) with an Azure DevOps CI/CD pipeline (`azure-pipelines.yml`). See [docs/AzureDeploy12-18.md](docs/AzureDeploy12-18.md), [docs/Embeddings12-17.md](docs/Embeddings12-17.md), and [docs/SQLAlchemy12-15.md](docs/SQLAlchemy12-15.md) for details.
 
 ## Overview
 
 DocPilot is a portfolio project that demonstrates:
 
-- Go backend development (API gateway, ingestion)
-- Python RAG services (parsing, chunking, retrieval, generation)
-- TypeScript web UI (planned; see Phase 7 in the [development plan](DEV_PLAN.md)
+- Go backend development (HTTP API gateway, PDF validation, proxying)
+- Python RAG services (parsing, chunking, embeddings, vector/keyword retrieval, QA with citations)
+- React + TypeScript web UI (`web/`)
 - PostgreSQL + pgvector for vector search
 - Docker, CI/CD, and cloud deployment (Microsoft Azure)
 
@@ -52,9 +52,15 @@ Response from a two-page test PDF:
 }
 ```
 
-### Question answering (planned, Phase 5)
+### Question answering (`POST /ask`)
 
-Answers will cite the page and section of every claim. The format is:
+```bash
+curl -X POST http://localhost:8080/ask \
+  -H "Content-Type: application/json" \
+  -d '{"question": "What are the mandatory features?", "top_k": 5, "mode": "vector"}'
+```
+
+Answers cite the page and section of every claim:
 
 ```text
 Q: What are the mandatory features?
@@ -63,36 +69,34 @@ A: The project must implement user login and file upload [p. 1, Mandatory featur
    Evaluation focuses on error handling [p. 2, Evaluation criteria].
 ```
 
-A web UI screenshot will be added in Phase 7.
-
 ## Architecture
 
 ```text
 User
  │
  ▼
-TypeScript Web UI (planned, Phase 7)
+React/TypeScript Web UI (web/)    upload, search, ask with citations
  │
  ▼
-Go API (cmd/api)                  upload, metadata, validation, auth (planned)
+Go API (cmd/api)                  validation (%PDF-, size limit), proxy, auth (planned)
  │
  ▼
 Python RAG Service (src/docpilot) parse, chunk, embed, retrieve, generate
  │
  ├── PostgreSQL + pgvector        document metadata, chunks, vectors
  ├── Local storage (uploads/)     raw PDFs (object storage later)
- └── LLM / embedding API          Gemini / OpenAI-compatible APIs
+ └── LLM / embedding API          Gemini / Scaleway / OpenAI-compatible APIs (or local hash)
 ```
 
 | Layer | Language | Responsibility |
 | --- | --- | --- |
-| Web UI | TypeScript | Document upload, question entry, answer and citation display (planned) |
-| API gateway | Go | Public endpoints, upload validation, metadata, forwarding questions to Python |
+| Web UI | TypeScript (React + Vite) | Document upload, search, question entry, answer and citation display |
+| API gateway | Go (`cmd/api`) | Public endpoints (`/healthz`, `/upload`, `/documents`, `/search`, `/ask`), PDF validation, proxying to Python |
 | Ingestion worker | Go (`cmd/worker`) | Queue jobs: extract → chunk → embed → store (planned) |
-| RAG service | Python (FastAPI) | PDF parsing, chunking, retrieval, answer generation, citations |
+| RAG service | Python (FastAPI) | PDF parsing, chunking, embeddings, retrieval, answer generation, citations |
 | Data | PostgreSQL + pgvector | Metadata, chunks, cosine similarity search |
 
-See [docs/archive/DEV_PLAN.md](docs/archive/DEV_PLAN.md) for the full design and roadmap.
+See [docs/DevPlan12-10.md](docs/DevPlan12-10.md) and [docs/archive/DEV_PLAN.md](docs/archive/DEV_PLAN.md) for the development plan and roadmap.
 
 ## Getting Started
 
@@ -139,32 +143,42 @@ curl -F "file=@sample.pdf" http://localhost:8000/upload
 
 Uploaded files are saved to `uploads/`, which is git-ignored.
 
-### 3. Run the Go side
+### 3. Run the Go API gateway
 
 ```bash
 go run ./cmd/api
 ```
 
-Currently this calls the Python `/healthz` endpoint and prints the response, which verifies Go → Python communication. The Go HTTP server is planned for Phase 2.
+This starts the Go HTTP gateway on `:8080`, forwarding `/healthz`, `/upload`, `/documents`, `/search`, and `/ask` to the Python RAG service on `RAG_BASE_URL` (default `http://localhost:8000`).
 
-### 4. Run checks
+### 4. Run the Web UI
 
 ```bash
-make check   # gofmt, go vet, go test
+cd web
+npm install
+npm run dev
+```
+
+### 5. Run checks
+
+```bash
+make check                                  # gofmt, go vet, go test
+uv run ruff check && uv run pytest -q       # Python lint & tests
+cd web && npm run lint && npm run build     # Web lint & production build
 ```
 
 ## Project Layout
 
 ```text
-cmd/api/           Go API entry point
-cmd/cli/           CLI (planned, Phase 7)
-cmd/worker/        Ingestion worker (planned)
-web/               TypeScript web UI (planned, Phase 7)
-internal/storage/  Local file storage
+cmd/api/           Go API gateway entry point
+cmd/cli/           CLI stub (connection to /ask planned)
+cmd/worker/        Ingestion worker stub (planned)
+internal/          Go packages (api, client, storage)
+web/               React + TypeScript web UI (Vite)
 src/docpilot/      Python RAG service (FastAPI)
 migrations/        PostgreSQL schema
 tests/             Python tests (pytest)
-docs/              Development plan, dated notes (e.g. docs/15.12.2026.md), and archived plans
+docs/              Development plan, dated notes (e.g. docs/AzureDeploy12-18.md), and archived plans
 ```
 
 ## Tech Stack
@@ -172,7 +186,7 @@ docs/              Development plan, dated notes (e.g. docs/15.12.2026.md), and 
 | Area | Technology |
 | --- | --- |
 | API | Go |
-| Web UI | TypeScript (planned) |
+| Web UI | TypeScript (React + Vite) |
 | RAG | Python + FastAPI |
 | PDF parsing | PyMuPDF |
 | Chunking | LangChain Text Splitters |
@@ -181,27 +195,25 @@ docs/              Development plan, dated notes (e.g. docs/15.12.2026.md), and 
 | Cloud | Microsoft Azure (Container Apps, Container Registry, Container Instances) |
 | CI/CD | GitHub Actions (CI) & Azure DevOps Pipelines (CI/CD) |
 | Containers | Docker |
-| MCP | Model Context Protocol (`FastMCP` / Python SDK, planned) |
-
-## MCP Integration (Planned)
-
-- **DocPilot as an MCP Server:** Expose RAG capabilities (`list_documents`, `search_documents`, `ask_question` with page-numbered citations) as MCP tools/resources from `src/docpilot` so MCP-compatible clients (Claude Desktop, Cursor, IDEs) can query uploaded PDFs directly.
-- **DocPilot as an MCP Client:** Allow the Python RAG service to connect to external MCP servers during question answering to pull in additional context alongside PostgreSQL + pgvector chunks.
 
 ## Status
 
 **Completed**
 
-- Python FastAPI service with health check
-- PDF upload and local storage
-- PDF text extraction
-- SQLAlchemy models for documents/chunks (`src/docpilot/db.py`); `/upload` persists them when `DATABASE_URL` is set
-- Page-by-page chunking with page numbers (`extract_page_chunks` in `src/docpilot/services/pdf_service.py`)
-- Go → Python communication
+- Python FastAPI service (`/healthz`, `/upload`, `/search`, `/ask`)
+- PDF upload with filename sanitization, local storage, text extraction, and page-numbered chunking
+- SQLAlchemy + pgvector persistence (`src/docpilot/db.py`) when `DATABASE_URL` is set
+- Vector & keyword retrieval and embeddings (`LocalHashEmbeddingProvider`, Scaleway, OpenAI-compatible)
+- Question answering with page-numbered citations
+- Go API gateway (`GET /healthz`, `POST /upload`, `POST /documents`, `POST /search`, `POST /ask`) with `%PDF-` magic-byte and size validation
+- React + TypeScript web UI (`web/`)
+- Containerization (`Dockerfile.api`, `Dockerfile.rag`, `Dockerfile.web`) and Azure Container Apps deployment + Azure DevOps CI/CD pipeline
 
-**In progress**
+**Planned / In progress**
 
-- Embeddings and pgvector storage (Phase 4)
-- Go upload endpoint (`POST /documents`)
+- `GET /documents` listing endpoint
+- Connect Go CLI (`cmd/cli`) to `/ask`
+- Async ingestion worker (`cmd/worker`)
+- Authentication
 
-See [docs/archive/DEV_PLAN.md](docs/archive/DEV_PLAN.md) for the full roadmap.
+See [docs/DevPlan12-10.md](docs/DevPlan12-10.md) and [docs/archive/DEV_PLAN.md](docs/archive/DEV_PLAN.md) for the full roadmap.
