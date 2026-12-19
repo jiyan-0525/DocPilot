@@ -1,0 +1,115 @@
+name: Deploy to Azure
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: azure-deploy-main
+  cancel-in-progress: false
+
+env:
+  RESOURCE_GROUP: rg-docpilot
+  ACR_NAME: docpilotacr2026de
+  ACR_LOGIN_SERVER: docpilotacr2026de.azurecr.io
+  WEB_HEALTH_URL: https://docpilot-web.yellowdesert-2b956663.germanywestcentral.azurecontainerapps.io/api/healthz
+  WEB_DOCS_URL: https://docpilot-web.yellowdesert-2b956663.germanywestcentral.azurecontainerapps.io/api/documents
+
+jobs:
+  test-go:
+    name: Go (fmt, vet, test)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: make check
+
+  test-python:
+    name: Python (ruff, pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --frozen
+      - run: uv run ruff check
+      - run: uv run pytest -q
+
+  test-web:
+    name: Web (lint, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  deploy:
+    name: Build, Push & Deploy
+    needs: [test-go, test-python, test-web]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Azure login
+        uses: azure/login@v2
+        with:
+          creds: ${{ secrets.AZURE_CREDENTIALS }}
+
+      - name: Build & push images to ACR
+        run: |
+          set -euo pipefail
+          az acr login --name "$ACR_NAME"
+          TAG="${GITHUB_SHA::7}"
+
+          for svc in api rag web; do
+            echo "=== Building docpilot-${svc}:${TAG} ==="
+            docker buildx build \
+              --platform linux/amd64 \
+              --provenance=false \
+              -f "Dockerfile.${svc}" \
+              -t "${ACR_LOGIN_SERVER}/docpilot-${svc}:${TAG}" \
+              -t "${ACR_LOGIN_SERVER}/docpilot-${svc}:latest" \
+              --push .
+          done
+
+      - name: Update Azure Container Apps
+        run: |
+          set -euo pipefail
+          az extension add --name containerapp --upgrade --yes
+          TAG="${GITHUB_SHA::7}"
+
+          for svc in rag api web; do
+            echo "=== Deploying docpilot-${svc}:${TAG} ==="
+            az containerapp update \
+              --name "docpilot-${svc}" \
+              --resource-group "$RESOURCE_GROUP" \
+              --image "${ACR_LOGIN_SERVER}/docpilot-${svc}:${TAG}"
+          done
+
+      - name: Smoke test
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4 5 6; do
+            if curl -fsS "$WEB_HEALTH_URL" && echo "" && curl -fsS "$WEB_DOCS_URL" && echo ""; then
+              echo "Smoke test passed."
+              exit 0
+            fi
+            echo "Attempt $i failed, retrying in 5s..."
+            sleep 5
+          done
+          exit 1
