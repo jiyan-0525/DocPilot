@@ -215,5 +215,6 @@ docs/              Development plan, dated notes (e.g. docs/AzureDeploy12-18.md)
 - Connect Go CLI (`cmd/cli`) to `/ask`
 - Async ingestion worker (`cmd/worker`)
 - Authentication
+- A2A Server (`/.well-known/agent.json`, `message/send` exposing `/ask` with page-numbered citations)
 
 See [docs/DevPlan12-10.md](docs/DevPlan12-10.md) and [docs/archive/DEV_PLAN.md](docs/archive/DEV_PLAN.md) for the full roadmap.
