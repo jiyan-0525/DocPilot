@@ -8,11 +8,18 @@ from pathlib import Path
 from typing import Annotated
 
 import httpx
-from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from docpilot.db import SessionLocal, get_db, init_db, list_documents, save_document
+from docpilot.db import (
+    SessionLocal,
+    delete_document,
+    get_db,
+    init_db,
+    list_documents,
+    save_document,
+)
 from docpilot.services.embedding_service import get_embedding_provider
 from docpilot.services.pdf_service import extract_page_chunks
 from docpilot.services.qa_service import answer_question
@@ -86,6 +93,25 @@ def get_documents(
         )
         for doc, chunk_count in rows
     ]
+
+
+@app.delete("/documents/{document_id}", status_code=204)
+def remove_document(
+    document_id: str,
+    session: Annotated[Session, Depends(require_db)],
+) -> Response:
+    document = delete_document(session, document_id)
+    if document is None:
+        raise HTTPException(status_code=404, detail="Document not found")
+    session.commit()
+
+    # Best-effort cleanup of the local PDF file if it sits inside UPLOAD_DIR.
+    if document.storage_path:
+        path = Path(document.storage_path).resolve()
+        if path.is_relative_to(UPLOAD_DIR.resolve()) and path.exists():
+            path.unlink(missing_ok=True)
+
+    return Response(status_code=204)
 
 @app.get("/")
 def root():

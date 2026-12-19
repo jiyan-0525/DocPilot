@@ -14,6 +14,14 @@ export interface UploadResponse {
   embedded: boolean
 }
 
+export interface DocumentInfo {
+  id: string
+  filename: string
+  status: string
+  chunk_count: number
+  created_at: string
+}
+
 export interface SearchRequest {
   query: string
   top_k?: number
@@ -93,6 +101,29 @@ export async function upload(file: File): Promise<UploadResponse> {
     body: formData,
   })
   return parseResponse<UploadResponse>(res)
+}
+
+export async function listDocuments(): Promise<DocumentInfo[]> {
+  const res = await fetch('/api/documents')
+  return parseResponse<DocumentInfo[]>(res)
+}
+
+export async function deleteDocument(id: string): Promise<void> {
+  const res = await fetch(`/api/documents/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  })
+  if (!res.ok) {
+    let message = `Request failed (${res.status} ${res.statusText})`
+    try {
+      const body = (await res.json()) as { detail?: string }
+      if (body.detail) {
+        message = body.detail
+      }
+    } catch {
+      // Ignore JSON parse errors
+    }
+    throw new Error(message)
+  }
 }
 
 export async function search(req: SearchRequest): Promise<SearchResponse> {

@@ -1,15 +1,52 @@
 import { useEffect, useState, type DragEvent, type FormEvent } from 'react'
-import { health, upload, type UploadResponse } from './api'
+import {
+  deleteDocument,
+  health,
+  listDocuments,
+  upload,
+  type DocumentInfo,
+  type UploadResponse,
+} from './api'
 import { AskPanel } from './components/AskPanel'
 import { SearchPanel } from './components/SearchPanel'
 
 type ActiveTab = 'ask' | 'search'
 
+interface DocumentItem {
+  document_id: string | null
+  filename: string
+  chunks: number
+  embedded: boolean
+  pages?: number
+  preview?: string
+}
+
+function fromDocumentInfo(doc: DocumentInfo): DocumentItem {
+  return {
+    document_id: doc.id,
+    filename: doc.filename,
+    chunks: doc.chunk_count,
+    embedded: doc.status === 'indexed',
+  }
+}
+
+function fromUploadResponse(doc: UploadResponse): DocumentItem {
+  return {
+    document_id: doc.document_id,
+    filename: doc.filename,
+    chunks: doc.chunks,
+    embedded: doc.embedded,
+    pages: doc.pages,
+    preview: doc.preview,
+  }
+}
+
 export function App() {
   const [selectedFile, setSelectedFile] = useState<File | null>(null)
   const [dragging, setDragging] = useState(false)
   const [uploading, setUploading] = useState(false)
-  const [documents, setDocuments] = useState<UploadResponse[]>([])
+  const [deletingId, setDeletingId] = useState<string | null>(null)
+  const [documents, setDocuments] = useState<DocumentItem[]>([])
   const [activeDocIndex, setActiveDocIndex] = useState<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<ActiveTab>('ask')
@@ -27,6 +64,15 @@ export function App() {
       .catch(() => {
         if (!cancelled) setApiStatus('offline')
       })
+    listDocuments()
+      .then((docs) => {
+        if (!cancelled) {
+          setDocuments(docs.map(fromDocumentInfo))
+        }
+      })
+      .catch(() => {
+        // Ignore if database persistence is disabled (503)
+      })
     return () => {
       cancelled = true
     }
@@ -40,7 +86,7 @@ export function App() {
     setError(null)
     try {
       const result = await upload(selectedFile)
-      setDocuments((prev) => [result, ...prev])
+      setDocuments((prev) => [fromUploadResponse(result), ...prev])
       setActiveDocIndex(0)
       setSelectedFile(null)
       setApiStatus('online')
@@ -49,6 +95,31 @@ export function App() {
     } finally {
       setUploading(false)
     }
+  }
+
+  async function handleDelete(idx: number) {
+    const target = documents[idx]
+    if (!target) return
+
+    setError(null)
+    if (target.document_id) {
+      setDeletingId(target.document_id)
+      try {
+        await deleteDocument(target.document_id)
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Delete failed')
+        setDeletingId(null)
+        return
+      }
+      setDeletingId(null)
+    }
+
+    setDocuments((prev) => prev.filter((_, i) => i !== idx))
+    setActiveDocIndex((prev) => {
+      if (prev === null) return null
+      if (prev === idx) return null
+      return prev > idx ? prev - 1 : prev
+    })
   }
 
   function handleDrop(e: DragEvent<HTMLLabelElement>) {
@@ -221,7 +292,7 @@ export function App() {
             <section className="space-y-3 rounded-2xl border border-white/10 bg-slate-900/70 p-5 shadow-xl backdrop-blur-md">
               <div className="flex items-center justify-between">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Session Documents ({documents.length})
+                  Documents ({documents.length})
                 </h2>
                 {activeDoc && (
                   <button
@@ -237,16 +308,21 @@ export function App() {
               <ul className="space-y-2">
                 {documents.map((doc, idx) => {
                   const isActive = idx === activeDocIndex
+                  const isDeleting =
+                    doc.document_id !== null && deletingId === doc.document_id
                   return (
-                    <li key={`${doc.document_id ?? doc.filename}-${idx}`}>
+                    <li
+                      key={`${doc.document_id ?? doc.filename}-${idx}`}
+                      className={`flex items-stretch gap-1 rounded-xl border transition ${
+                        isActive
+                          ? 'border-indigo-400/50 bg-indigo-500/15 shadow-sm'
+                          : 'border-white/5 bg-white/[0.03] hover:border-white/15 hover:bg-white/[0.06]'
+                      }`}
+                    >
                       <button
                         type="button"
                         onClick={() => setActiveDocIndex(idx)}
-                        className={`w-full rounded-xl border p-3 text-left transition ${
-                          isActive
-                            ? 'border-indigo-400/50 bg-indigo-500/15 shadow-sm'
-                            : 'border-white/5 bg-white/[0.03] hover:border-white/15 hover:bg-white/[0.06]'
-                        }`}
+                        className="min-w-0 flex-1 p-3 text-left"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="truncate text-sm font-medium text-white">
@@ -263,10 +339,37 @@ export function App() {
                           </span>
                         </div>
                         <div className="mt-1.5 flex items-center gap-3 text-[11px] text-slate-400">
-                          <span>{doc.pages} pages</span>
-                          <span>·</span>
+                          {doc.pages !== undefined && (
+                            <>
+                              <span>{doc.pages} pages</span>
+                              <span>·</span>
+                            </>
+                          )}
                           <span>{doc.chunks} chunks</span>
                         </div>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void handleDelete(idx)}
+                        disabled={isDeleting}
+                        aria-label={`Delete ${doc.filename}`}
+                        title={`Delete ${doc.filename}`}
+                        className="flex shrink-0 items-center justify-center rounded-r-xl px-2.5 text-slate-400 transition hover:bg-rose-500/15 hover:text-rose-300 disabled:cursor-not-allowed disabled:opacity-40"
+                      >
+                        <svg
+                          className="h-4 w-4"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          strokeWidth={1.75}
+                          stroke="currentColor"
+                          aria-hidden="true"
+                        >
+                          <path
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            d="M14.74 9l-.346 9m-4.788 0L9.26 9m9.968-3.21c.342.052.682.107 1.022.166m-1.022-.165L18.16 19.673a2.25 2.25 0 0 1-2.244 2.077H8.084a2.25 2.25 0 0 1-2.244-2.077L4.772 5.79m14.456 0a48.108 48.108 0 0 0-3.478-.397m-12 .562c.34-.059.68-.114 1.022-.165m0 0a48.11 48.11 0 0 1 3.478-.397m7.5 0v-.916c0-1.18-.91-2.164-2.09-2.201a51.964 51.964 0 0 0-3.32 0c-1.18.037-2.09 1.022-2.09 2.201v.916m7.5 0a48.667 48.667 0 0 0-7.5 0"
+                          />
+                        </svg>
                       </button>
                     </li>
                   )

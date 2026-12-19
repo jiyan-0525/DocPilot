@@ -1,7 +1,14 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from docpilot.db import Base, Document, DocumentChunk, list_documents, save_document
+from docpilot.db import (
+    Base,
+    Document,
+    DocumentChunk,
+    delete_document,
+    list_documents,
+    save_document,
+)
 
 
 def test_list_documents_return_newest_first_with_chunk_counts():
@@ -26,6 +33,28 @@ def test_list_documents_return_newest_first_with_chunk_counts():
         ("b.pdf", 1),
         ("a.pdf", 0),
     ]
+
+
+def test_delete_document_removes_document_and_chunks():
+    session = _sqlite_session()
+
+    doc = save_document(
+        session,
+        filename="temp.pdf",
+        storage_path="uploads/temp.pdf",
+        page_chunks=[(1, "chunk one"), (2, "chunk two")],
+    )
+    session.commit()
+
+    assert delete_document(session, "missing-id") is None
+
+    deleted = delete_document(session, doc.id)
+    assert deleted is not None
+    assert deleted.id == doc.id
+    session.commit()
+
+    assert session.get(Document, doc.id) is None
+    assert session.query(DocumentChunk).filter_by(document_id=doc.id).all() == []
 
 def _sqlite_session() -> Session:
     engine = create_engine("sqlite://")

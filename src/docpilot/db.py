@@ -190,6 +190,16 @@ def list_documents(session: Session) -> list[tuple[Document,int]]:
     )
     return [(doc, int(count)) for doc, count in session.execute(stmt).all()]
 
+
+def delete_document(session: Session, document_id: str) -> Document | None:
+    """Delete a document (and cascade-delete its chunks). Returns it or None."""
+    document = session.get(Document, document_id)
+    if document is None:
+        return None
+    session.delete(document)
+    session.flush()
+    return document
+
 def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b, strict=True))
     norm_a = math.sqrt(sum(x * x for x in a))

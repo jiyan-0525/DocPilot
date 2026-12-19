@@ -40,6 +40,8 @@ func NewServerWithMaxUpload(rag *client.RAGClient, maxUploadBytes int64) *Server
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("POST /upload", s.handleUpload)
 	s.mux.HandleFunc("POST /documents", s.handleUpload)
+	s.mux.HandleFunc("GET /documents", s.handleListDocuments)
+	s.mux.HandleFunc("DELETE /documents/{id}", s.handleDeleteDocument)
 	s.mux.HandleFunc("POST /search", s.handleSearch)
 	s.mux.HandleFunc("POST /ask", s.handleAsk)
 	return s
@@ -114,6 +116,47 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{
 			"detail": "RAG service unreachable",
 		})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func (s *Server) handleListDocuments(w http.ResponseWriter, r *http.Request) {
+	status, body, err := s.rag.ListDocuments(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{
+			"detail": "RAG service unreachable",
+		})
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func (s *Server) handleDeleteDocument(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"detail": "missing document id",
+		})
+		return
+	}
+
+	status, body, err := s.rag.DeleteDocument(r.Context(), id)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{
+			"detail": "RAG service unreachable",
+		})
+		return
+	}
+
+	if status == http.StatusNoContent {
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
