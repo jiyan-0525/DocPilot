@@ -20,7 +20,7 @@
 </div>
 DocPilot is a RAG (retrieval-augmented generation) system for PDF documents. It combines a Go API gateway for upload validation and routing, a Python FastAPI service for PDF parsing, chunking, embeddings, retrieval, and question answering, a React/TypeScript web UI, and PostgreSQL with pgvector for semantic search. Every answer cites the page and section it came from, so you can verify the source instead of trusting the model.
 
-> **Latest update — 18.12.2026:** DocPilot is containerized and deployed end-to-end on Microsoft Azure (Container Apps + ACI pgvector) with an Azure DevOps CI/CD pipeline (`azure-pipelines.yml`). See [docs/AzureDeploy12-18.md](docs/AzureDeploy12-18.md), [docs/Embeddings12-17.md](docs/Embeddings12-17.md), and [docs/SQLAlchemy12-15.md](docs/SQLAlchemy12-15.md) for details.
+> **Latest update — 18.12.2026:** DocPilot is containerized and deployed end-to-end on Microsoft Azure (Container Apps + ACI pgvector) with a GitHub Actions CI/CD pipeline (`.github/workflows/deploy.yml`). See [docs/AzureDeploy12-18.md](docs/AzureDeploy12-18.md), [docs/Embeddings12-17.md](docs/Embeddings12-17.md), and [docs/SQLAlchemy12-15.md](docs/SQLAlchemy12-15.md) for details.
 
 ## Overview
 
@@ -193,7 +193,7 @@ docs/              Development plan, dated notes (e.g. docs/AzureDeploy12-18.md)
 | Database | PostgreSQL + pgvector |
 | ORM | SQLAlchemy (Python service; schema source of truth is `migrations/001_init.sql`) |
 | Cloud | Microsoft Azure (Container Apps, Container Registry, Container Instances) |
-| CI/CD | GitHub Actions (CI) & Azure DevOps Pipelines (CI/CD) |
+| CI/CD | GitHub Actions (CI/CD) |
 | Containers | Docker |
 
 ## Status
@@ -207,7 +207,7 @@ docs/              Development plan, dated notes (e.g. docs/AzureDeploy12-18.md)
 - Question answering with page-numbered citations
 - Go API gateway (`GET /healthz`, `POST /upload`, `POST /documents`, `POST /search`, `POST /ask`) with `%PDF-` magic-byte and size validation
 - React + TypeScript web UI (`web/`)
-- Containerization (`Dockerfile.api`, `Dockerfile.rag`, `Dockerfile.web`) and Azure Container Apps deployment + Azure DevOps CI/CD pipeline
+- Containerization (`Dockerfile.api`, `Dockerfile.rag`, `Dockerfile.web`) and Azure Container Apps deployment + GitHub Actions CI/CD pipeline
 
 **Planned / In progress**
 

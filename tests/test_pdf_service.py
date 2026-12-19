@@ -1,10 +1,10 @@
-import fitz
+import pymupdf
 
 from docpilot.services.pdf_service import extract_chunks, extract_page_chunks
 
 
 def _make_pdf(path, page_texts):
-    doc = fitz.open()
+    doc = pymupdf.open()
     for text in page_texts:
         page = doc.new_page()
         page.insert_text((72, 72), text)
