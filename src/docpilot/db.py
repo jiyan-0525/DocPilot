@@ -12,6 +12,7 @@ import re
 import uuid
 from collections.abc import Iterator, Sequence
 from datetime import UTC, datetime
+from pathlib import Path
 
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
@@ -38,6 +39,9 @@ from sqlalchemy.orm import (
 DEFAULT_DATABASE_URL = (
     "postgresql+psycopg://docpilot:docpilot_password@localhost:5432/docpilot"
 )
+MIGRATION_FILE = (
+    Path(__file__).resolve().parents[2] / "migrations" / "001_init.sql"
+)
 
 
 def get_database_url() -> str:
@@ -50,6 +54,17 @@ def _utcnow() -> datetime:
 
 engine = create_engine(get_database_url(), pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+
+
+def init_db() -> None:
+    """Apply the idempotent SQL migration when running against PostgreSQL."""
+    if engine.dialect.name != "postgresql":
+        return
+    sql = MIGRATION_FILE.read_text(encoding="utf-8")
+    with engine.begin() as conn:
+        raw_conn = conn.connection.driver_connection
+        if raw_conn is not None:
+            raw_conn.execute(sql)
 
 
 class Base(DeclarativeBase):
@@ -164,6 +179,16 @@ def save_document(
     session.flush()
     return document
 
+def list_documents(session: Session) -> list[tuple[Document,int]]:
+    """Return all documents ordered newest first with their chunk count."""
+    stmt = (
+        select(Document,
+        func.count(DocumentChunk.id).label("chunk_count"))
+        .outerjoin(DocumentChunk, DocumentChunk.document_id == Document.id)
+        .group_by(Document.id)
+        .order_by(Document.created_at.desc())
+    )
+    return [(doc, int(count)) for doc, count in session.execute(stmt).all()]
 
 def _cosine_similarity(a: Sequence[float], b: Sequence[float]) -> float:
     dot = sum(x * y for x, y in zip(a, b, strict=True))

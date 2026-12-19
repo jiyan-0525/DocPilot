@@ -1,7 +1,9 @@
 import asyncio
 import os
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import asdict
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -10,13 +12,21 @@ from fastapi import Depends, FastAPI, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
-from docpilot.db import SessionLocal, get_db, save_document
+from docpilot.db import SessionLocal, get_db, init_db, list_documents, save_document
 from docpilot.services.embedding_service import get_embedding_provider
 from docpilot.services.pdf_service import extract_page_chunks
 from docpilot.services.qa_service import answer_question
 from docpilot.services.retrieval_service import RetrievalMode, retrieve_chunks
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    if os.getenv("DATABASE_URL"):
+        init_db()
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 
 UPLOAD_DIR = Path("uploads")
 UPLOAD_DIR.mkdir(exist_ok=True)
@@ -45,6 +55,12 @@ class SearchResponse(BaseModel):
     mode: RetrievalMode
     results: list[SearchHit]
 
+class DocumentInfo(BaseModel):
+    id: str
+    filename: str
+    status: str
+    chunk_count: int
+    created_at: datetime
 
 def require_db() -> Iterator[Session]:
     if not os.getenv("DATABASE_URL"):
@@ -54,6 +70,22 @@ def require_db() -> Iterator[Session]:
         )
     yield from get_db()
 
+
+@app.get("/documents", response_model=list[DocumentInfo])
+def get_documents(
+    session: Annotated[Session, Depends(require_db)],
+) -> list[DocumentInfo]:
+    rows = list_documents(session)
+    return [
+        DocumentInfo(
+            id=doc.id,
+            filename=doc.filename,
+            status=doc.status,
+            chunk_count=chunk_count,
+            created_at=doc.created_at,
+        )
+        for doc, chunk_count in rows
+    ]
 
 @app.get("/")
 def root():

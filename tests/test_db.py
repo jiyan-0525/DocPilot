@@ -1,8 +1,31 @@
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from docpilot.db import Base, Document, DocumentChunk, save_document
+from docpilot.db import Base, Document, DocumentChunk, list_documents, save_document
 
+
+def test_list_documents_return_newest_first_with_chunk_counts():
+    session = _sqlite_session()
+
+    save_document(
+        session,
+        filename="a.pdf",
+        storage_path="uploads/a.pdf",
+        page_chunks=[],
+    )
+    save_document(
+        session,
+        filename="b.pdf",
+        storage_path="uploads/b.pdf",
+        page_chunks=[(1, "b1")],
+    )
+    session.commit()
+
+    rows = list_documents(session)
+    assert [(doc.filename, count) for doc, count in rows] == [
+        ("b.pdf", 1),
+        ("a.pdf", 0),
+    ]
 
 def _sqlite_session() -> Session:
     engine = create_engine("sqlite://")
