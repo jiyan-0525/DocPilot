@@ -37,21 +37,14 @@ DocPilot is a portfolio project that demonstrates:
 
 ## Architecture
 
-```text
-User
- │
- ▼
-React/TypeScript Web UI (web/)    login/register, upload, search, ask with citations
- │
- ▼
-Go API (cmd/api)                  validation (%PDF-, size limit), rate limiting, auth/API proxy
- │
- ▼
-Python RAG Service (src/docpilot) auth (JWT + Argon2), parse, chunk, embed, retrieve, generate
- │
- ├── PostgreSQL + pgvector        users, document metadata, chunks, vectors
- ├── Local storage (uploads/)     raw PDFs
- └── LLM / embedding API          Gemini / Scaleway / OpenAI-compatible APIs (or local hash)
+```mermaid
+flowchart TD
+    User["User (Browser)"] --> Web["React / TypeScript Web UI (web/) - Login, Upload, Search, Ask"]
+    Web -->|"HTTPS /api/*"| Go["Go API Gateway (cmd/api) - PDF Validation, Rate Limit, Proxy"]
+    Go -->|"HTTP + Bearer JWT"| Py["Python RAG Service (src/docpilot) - JWT Auth, PyMuPDF, Chunking, QA"]
+    Py --> DB[("PostgreSQL + pgvector - Users, Documents, Vector Chunks")]
+    Py --> Store["Local Storage (uploads/) - Raw PDFs"]
+    Py --> LLM["LLM & Embedding APIs - Gemini, OpenAI-compatible, Local Hash"]
 ```
 
 | Layer | Language | Responsibility |
@@ -133,13 +126,36 @@ cd web && npm run lint && npm run build     # Web lint & production build
 ## Project Layout
 
 ```text
-cmd/api/           Go API gateway entry point
-internal/          Go packages (api, client, storage)
-web/               React + TypeScript web UI (Vite)
-src/docpilot/      Python RAG service (FastAPI)
-migrations/        PostgreSQL schema
-tests/             Python tests (pytest)
-docs/              Architecture & deployment notes (e.g. docs/AzureDeploy12-18.md) and screenshots
+DocPilot/
+├── cmd/api/main.go                      # Go API gateway entry point
+├── internal/
+│   ├── api/
+│   │   ├── server.go                    # HTTP routes, PDF validation & proxy
+│   │   └── ratelimit.go                 # Per-IP fixed-window rate limiter
+│   └── client/rag.go                    # Typed HTTP client for Python RAG
+├── src/docpilot/
+│   ├── main.py                          # FastAPI endpoints (/auth/*, /upload, /documents, /search, /ask)
+│   ├── db.py                            # SQLAlchemy models & pgvector queries
+│   └── services/
+│       ├── auth_service.py              # Argon2 password hashing & HS256 JWT
+│       ├── pdf_service.py               # PyMuPDF extraction & page-aware chunking
+│       ├── embedding_service.py         # Embedding providers (local / Scaleway / OpenAI-compatible)
+│       ├── retrieval_service.py         # Vector & keyword chunk retrieval
+│       └── qa_service.py                # Grounded QA & page-numbered citations
+├── web/src/
+│   ├── App.tsx                          # Main workspace & auth state
+│   ├── api.ts                           # Typed API client & JWT token handling
+│   └── components/
+│       ├── AuthPanel.tsx                # Login & registration form
+│       ├── AskPanel.tsx                 # QA panel with inline citations
+│       └── SearchPanel.tsx              # Vector & keyword search panel
+├── migrations/
+│   ├── 001_init.sql                     # documents & document_chunks (pgvector)
+│   └── 002_users.sql                    # users table & per-user document ownership
+├── tests/                               # Python pytest suite
+├── docs/                                # Architecture/deployment notes & screenshots
+├── Dockerfile.{api,rag,web}             # Multi-stage container builds
+└── .github/workflows/deploy.yml         # CI checks & Azure Container Apps deploy
 ```
 
 ## Tech Stack
