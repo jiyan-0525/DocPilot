@@ -92,7 +92,6 @@ Python RAG Service (src/docpilot) parse, chunk, embed, retrieve, generate
 | --- | --- | --- |
 | Web UI | TypeScript (React + Vite) | Document upload, search, question entry, answer and citation display |
 | API gateway | Go (`cmd/api`) | Public endpoints (`/healthz`, `/upload`, `/documents`, `/search`, `/ask`), PDF validation, proxying to Python |
-| Ingestion worker | Go (`cmd/worker`) | Queue jobs: extract → chunk → embed → store (planned) |
 | RAG service | Python (FastAPI) | PDF parsing, chunking, embeddings, retrieval, answer generation, citations |
 | Data | PostgreSQL + pgvector | Metadata, chunks, cosine similarity search |
 
@@ -102,17 +101,17 @@ See [docs/DevPlan12-10.md](docs/DevPlan12-10.md) and [docs/archive/DEV_PLAN.md](
 
 ### Prerequisites
 
-- [Docker](https://docs.docker.com/get-docker/) (for PostgreSQL + pgvector and Redis)
+- [Docker](https://docs.docker.com/get-docker/) (for PostgreSQL + pgvector)
 - [uv](https://docs.astral.sh/uv/) with Python 3.14
 - Go 1.26+
 
-### 1. Start the database and Redis
+### 1. Start the database
 
 ```bash
 docker compose up -d
 ```
 
-This starts PostgreSQL 16 with pgvector on port `5432` and Redis on port `6379`. The default development credentials are in `docker-compose.yml` and are for local use only.
+This starts PostgreSQL 16 with pgvector on port `5432`. The default development credentials are in `docker-compose.yml` and are for local use only.
 
 Apply the schema and point the Python service at the database (persistence via SQLAlchemy is opt-in — if `DATABASE_URL` is unset, uploads are not stored in PostgreSQL):
 
@@ -171,8 +170,7 @@ cd web && npm run lint && npm run build     # Web lint & production build
 
 ```text
 cmd/api/           Go API gateway entry point
-cmd/cli/           CLI stub (connection to /ask planned)
-cmd/worker/        Ingestion worker stub (planned)
+cmd/cli/           CLI stub
 internal/          Go packages (api, client, storage)
 web/               React + TypeScript web UI (Vite)
 src/docpilot/      Python RAG service (FastAPI)
@@ -200,20 +198,17 @@ docs/              Development plan, dated notes (e.g. docs/AzureDeploy12-18.md)
 
 **Completed**
 
-- Python FastAPI service (`/healthz`, `/upload`, `/search`, `/ask`)
+- Python FastAPI service (`/healthz`, `/upload`, `/documents`, `/search`, `/ask`)
 - PDF upload with filename sanitization, local storage, text extraction, and page-numbered chunking
 - SQLAlchemy + pgvector persistence (`src/docpilot/db.py`) when `DATABASE_URL` is set
 - Vector & keyword retrieval and embeddings (`LocalHashEmbeddingProvider`, Scaleway, OpenAI-compatible)
 - Question answering with page-numbered citations
-- Go API gateway (`GET /healthz`, `POST /upload`, `POST /documents`, `POST /search`, `POST /ask`) with `%PDF-` magic-byte and size validation
+- Go API gateway (`GET /healthz`, `POST /upload`, `POST /documents`, `GET /documents`, `DELETE /documents/{id}`, `POST /search`, `POST /ask`) with `%PDF-` magic-byte and size validation
 - React + TypeScript web UI (`web/`)
 - Containerization (`Dockerfile.api`, `Dockerfile.rag`, `Dockerfile.web`) and Azure Container Apps deployment + GitHub Actions CI/CD pipeline
 
 **Planned / In progress**
 
-- `GET /documents` listing endpoint
-- Connect Go CLI (`cmd/cli`) to `/ask`
-- Async ingestion worker (`cmd/worker`)
 - Authentication
 - A2A Server (`/.well-known/agent.json`, `message/send` exposing `/ask` with page-numbered citations)
 

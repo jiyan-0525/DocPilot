@@ -9,16 +9,26 @@ from typing import Annotated
 
 import httpx
 from fastapi import Depends, FastAPI, File, HTTPException, Response, UploadFile
-from pydantic import BaseModel, Field
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from docpilot.db import (
-    SessionLocal,
+    User,
+    create_user,
     delete_document,
     get_db,
+    get_user_by_email,
     init_db,
     list_documents,
     save_document,
+)
+from docpilot.services.auth_service import (
+    InvalidTokenError,
+    create_access_token,
+    decode_access_token,
+    hash_password,
+    verify_password,
 )
 from docpilot.services.embedding_service import get_embedding_provider
 from docpilot.services.pdf_service import extract_page_chunks
@@ -69,6 +79,34 @@ class DocumentInfo(BaseModel):
     chunk_count: int
     created_at: datetime
 
+
+class AuthRequest(BaseModel):
+    email: str = Field(..., min_length=3, max_length=254)
+    password: str = Field(..., min_length=6, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        normalized = value.strip().lower()
+        if "@" not in normalized or "." not in normalized.split("@", 1)[-1]:
+            raise ValueError("Invalid email address")
+        return normalized
+
+
+class UserResponse(BaseModel):
+    id: str
+    email: str
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserResponse
+
+
+_bearer_scheme = HTTPBearer(auto_error=False)
+
+
 def require_db() -> Iterator[Session]:
     if not os.getenv("DATABASE_URL"):
         raise HTTPException(
@@ -78,11 +116,83 @@ def require_db() -> Iterator[Session]:
     yield from get_db()
 
 
+def get_current_user(
+    credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)],
+    session: Annotated[Session, Depends(require_db)],
+) -> User:
+    if credentials is None or not credentials.credentials:
+        raise HTTPException(
+            status_code=401,
+            detail="Missing authorization token",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        payload = decode_access_token(credentials.credentials)
+    except InvalidTokenError as exc:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired token",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from exc
+
+    user = session.get(User, payload.user_id)
+    if user is None:
+        raise HTTPException(
+            status_code=401,
+            detail="User not found",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+def _auth_response(user: User) -> AuthResponse:
+    token = create_access_token(user.id, user.email)
+    return AuthResponse(
+        access_token=token,
+        user=UserResponse(id=user.id, email=user.email),
+    )
+
+
+@app.post("/auth/register", response_model=AuthResponse, status_code=201)
+def register(
+    payload: AuthRequest,
+    session: Annotated[Session, Depends(require_db)],
+) -> AuthResponse:
+    if get_user_by_email(session, payload.email) is not None:
+        raise HTTPException(status_code=409, detail="Email already registered")
+    user = create_user(
+        session,
+        email=payload.email,
+        password_hash=hash_password(payload.password),
+    )
+    session.commit()
+    return _auth_response(user)
+
+
+@app.post("/auth/login", response_model=AuthResponse)
+def login(
+    payload: AuthRequest,
+    session: Annotated[Session, Depends(require_db)],
+) -> AuthResponse:
+    user = get_user_by_email(session, payload.email)
+    if user is None or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(status_code=401, detail="Invalid email or password")
+    return _auth_response(user)
+
+
+@app.get("/auth/me", response_model=UserResponse)
+def me(
+    current_user: Annotated[User, Depends(get_current_user)],
+) -> UserResponse:
+    return UserResponse(id=current_user.id, email=current_user.email)
+
+
 @app.get("/documents", response_model=list[DocumentInfo])
 def get_documents(
+    current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(require_db)],
 ) -> list[DocumentInfo]:
-    rows = list_documents(session)
+    rows = list_documents(session, user_id=current_user.id)
     return [
         DocumentInfo(
             id=doc.id,
@@ -98,9 +208,10 @@ def get_documents(
 @app.delete("/documents/{document_id}", status_code=204)
 def remove_document(
     document_id: str,
+    current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(require_db)],
 ) -> Response:
-    document = delete_document(session, document_id)
+    document = delete_document(session, document_id, user_id=current_user.id)
     if document is None:
         raise HTTPException(status_code=404, detail="Document not found")
     session.commit()
@@ -124,7 +235,11 @@ def healthz():
 
 
 @app.post("/upload")
-async def upload_pdf(file: Annotated[UploadFile, File(...)]):
+async def upload_pdf(
+    file: Annotated[UploadFile, File(...)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    session: Annotated[Session, Depends(require_db)],
+):
     filename = Path(file.filename or "").name
     if not filename or filename in {".", ".."}:
         raise HTTPException(status_code=400, detail="Invalid filename")
@@ -137,29 +252,23 @@ async def upload_pdf(file: Annotated[UploadFile, File(...)]):
 
     pages, text, page_chunks = extract_page_chunks(str(filepath))
 
-    # Persist document + chunks (and embeddings when an embedding provider is
-    # active) via SQLAlchemy only when DATABASE_URL is configured, so the
-    # service still runs without a database.
-    document_id = None
-    embedded = False
-    if os.getenv("DATABASE_URL"):
-        provider = get_embedding_provider()
-        embeddings = (
-            provider.embed_texts([content for _page, content in page_chunks])
-            if provider is not None
-            else None
-        )
-        with SessionLocal() as session:
-            document = save_document(
-                session,
-                filename=filename,
-                storage_path=str(filepath),
-                page_chunks=page_chunks,
-                embeddings=embeddings,
-            )
-            session.commit()
-            document_id = document.id
-            embedded = embeddings is not None
+    provider = get_embedding_provider()
+    embeddings = (
+        provider.embed_texts([content for _page, content in page_chunks])
+        if provider is not None
+        else None
+    )
+    document = save_document(
+        session,
+        filename=filename,
+        storage_path=str(filepath),
+        page_chunks=page_chunks,
+        embeddings=embeddings,
+        user_id=current_user.id,
+    )
+    session.commit()
+    document_id = document.id
+    embedded = embeddings is not None
 
     return {
         "filename": filename,
@@ -175,6 +284,7 @@ async def upload_pdf(file: Annotated[UploadFile, File(...)]):
 @app.post("/search", response_model=SearchResponse)
 def search_documents(
     payload: SearchRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(require_db)],
 ) -> SearchResponse:
     try:
@@ -183,6 +293,7 @@ def search_documents(
             payload.query,
             top_k=payload.top_k,
             document_id=payload.document_id,
+            user_id=current_user.id,
             mode=payload.mode,
         )
     except RuntimeError as exc:
@@ -222,6 +333,7 @@ class AskResponse(BaseModel):
 @app.post("/ask", response_model=AskResponse)
 def ask_question(
     payload: AskRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
     session: Annotated[Session, Depends(require_db)],
 ) -> AskResponse:
     try:
@@ -230,6 +342,7 @@ def ask_question(
             payload.question,
             top_k=payload.top_k,
             document_id=payload.document_id,
+            user_id=current_user.id,
             mode=payload.mode,
         )
     except (RuntimeError, ValueError) as exc:

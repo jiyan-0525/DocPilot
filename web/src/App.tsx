@@ -1,13 +1,19 @@
 import { useEffect, useState, type DragEvent, type FormEvent } from 'react'
 import {
+  UNAUTHORIZED_EVENT,
+  clearToken,
   deleteDocument,
+  getToken,
   health,
   listDocuments,
+  me,
   upload,
   type DocumentInfo,
   type UploadResponse,
+  type UserInfo,
 } from './api'
 import { AskPanel } from './components/AskPanel'
+import { AuthPanel } from './components/AuthPanel'
 import { SearchPanel } from './components/SearchPanel'
 
 type ActiveTab = 'ask' | 'search'
@@ -51,6 +57,8 @@ export function App() {
   const [error, setError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<ActiveTab>('ask')
   const [apiStatus, setApiStatus] = useState<'checking' | 'online' | 'offline'>('checking')
+  const [user, setUser] = useState<UserInfo | null>(null)
+  const [authChecking, setAuthChecking] = useState(() => Boolean(getToken()))
 
   const activeDoc =
     activeDocIndex !== null && documents[activeDocIndex] ? documents[activeDocIndex] : null
@@ -64,6 +72,39 @@ export function App() {
       .catch(() => {
         if (!cancelled) setApiStatus('offline')
       })
+
+    if (getToken()) {
+      me()
+        .then((currentUser) => {
+          if (!cancelled) setUser(currentUser)
+        })
+        .catch(() => {
+          clearToken()
+          if (!cancelled) setUser(null)
+        })
+        .finally(() => {
+          if (!cancelled) setAuthChecking(false)
+        })
+    }
+
+    function handleUnauthorized() {
+      setUser(null)
+      setDocuments([])
+      setActiveDocIndex(null)
+    }
+
+    window.addEventListener(UNAUTHORIZED_EVENT, handleUnauthorized)
+    return () => {
+      cancelled = true
+      window.removeEventListener(UNAUTHORIZED_EVENT, handleUnauthorized)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!user) {
+      return
+    }
+    let cancelled = false
     listDocuments()
       .then((docs) => {
         if (!cancelled) {
@@ -76,7 +117,15 @@ export function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [user])
+
+  function handleLogout() {
+    clearToken()
+    setUser(null)
+    setDocuments([])
+    setActiveDocIndex(null)
+    setError(null)
+  }
 
   async function handleUpload(e: FormEvent) {
     e.preventDefault()
@@ -203,11 +252,33 @@ export function App() {
                   ? 'Offline'
                   : 'Checking...'}
             </div>
+
+            {user && (
+              <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/5 pl-3 pr-1.5 py-1 text-xs text-slate-300">
+                <span className="hidden max-w-[160px] truncate sm:inline">{user.email}</span>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="rounded-full bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-slate-200 transition hover:bg-white/20"
+                >
+                  Sign out
+                </button>
+              </div>
+            )}
           </div>
         </div>
       </header>
 
       {/* Main Workspace */}
+      {authChecking ? (
+        <main className="relative z-10 mx-auto max-w-6xl px-4 py-16 text-center text-sm text-slate-400">
+          Checking session...
+        </main>
+      ) : !user ? (
+        <main className="relative z-10 mx-auto max-w-6xl px-4 py-8 sm:px-6">
+          <AuthPanel onAuthenticated={setUser} />
+        </main>
+      ) : (
       <main className="relative z-10 mx-auto grid max-w-6xl gap-6 px-4 py-7 sm:px-6 lg:grid-cols-12">
         {/* Left Sidebar */}
         <aside className="space-y-5 lg:col-span-4">
@@ -439,6 +510,7 @@ export function App() {
           )}
         </div>
       </main>
+      )}
     </div>
   )
 }

@@ -4,6 +4,44 @@ export interface HealthResponse {
   status: string
 }
 
+export interface UserInfo {
+  id: string
+  email: string
+}
+
+export interface AuthResponse {
+  access_token: string
+  token_type: string
+  user: UserInfo
+}
+
+const TOKEN_STORAGE_KEY = 'docpilot_token'
+export const UNAUTHORIZED_EVENT = 'docpilot:unauthorized'
+
+export function getToken(): string | null {
+  try {
+    return localStorage.getItem(TOKEN_STORAGE_KEY)
+  } catch {
+    return null
+  }
+}
+
+export function setToken(token: string): void {
+  try {
+    localStorage.setItem(TOKEN_STORAGE_KEY, token)
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function clearToken(): void {
+  try {
+    localStorage.removeItem(TOKEN_STORAGE_KEY)
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 export interface UploadResponse {
   filename: string
   saved_to: string
@@ -70,18 +108,37 @@ export interface AskResponse {
   mode: RetrievalMode
 }
 
+async function authFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
+  const headers = new Headers(init.headers)
+  const token = getToken()
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`)
+  }
+
+  const res = await fetch(input, { ...init, headers })
+  if (res.status === 401) {
+    clearToken()
+    window.dispatchEvent(new Event(UNAUTHORIZED_EVENT))
+  }
+  return res
+}
+
+async function parseError(res: Response): Promise<string> {
+  let message = `Request failed (${res.status} ${res.statusText})`
+  try {
+    const body = (await res.json()) as { detail?: string }
+    if (body.detail) {
+      message = body.detail
+    }
+  } catch {
+    // Ignore JSON parse errors
+  }
+  return message
+}
+
 async function parseResponse<T>(res: Response): Promise<T> {
   if (!res.ok) {
-    let message = `Request failed (${res.status} ${res.statusText})`
-    try {
-      const body = (await res.json()) as { detail?: string }
-      if (body.detail) {
-        message = body.detail
-      }
-    } catch {
-      // Ignore JSON parse errors
-    }
-    throw new Error(message)
+    throw new Error(await parseError(res))
   }
 
   return res.json() as Promise<T>
@@ -92,11 +149,34 @@ export async function health(): Promise<HealthResponse> {
   return parseResponse<HealthResponse>(res)
 }
 
+export async function register(email: string, password: string): Promise<AuthResponse> {
+  const res = await fetch('/api/auth/register', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  })
+  return parseResponse<AuthResponse>(res)
+}
+
+export async function login(email: string, password: string): Promise<AuthResponse> {
+  const res = await fetch('/api/auth/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  })
+  return parseResponse<AuthResponse>(res)
+}
+
+export async function me(): Promise<UserInfo> {
+  const res = await authFetch('/api/auth/me')
+  return parseResponse<UserInfo>(res)
+}
+
 export async function upload(file: File): Promise<UploadResponse> {
   const formData = new FormData()
   formData.append('file', file)
 
-  const res = await fetch('/api/upload', {
+  const res = await authFetch('/api/upload', {
     method: 'POST',
     body: formData,
   })
@@ -104,30 +184,21 @@ export async function upload(file: File): Promise<UploadResponse> {
 }
 
 export async function listDocuments(): Promise<DocumentInfo[]> {
-  const res = await fetch('/api/documents')
+  const res = await authFetch('/api/documents')
   return parseResponse<DocumentInfo[]>(res)
 }
 
 export async function deleteDocument(id: string): Promise<void> {
-  const res = await fetch(`/api/documents/${encodeURIComponent(id)}`, {
+  const res = await authFetch(`/api/documents/${encodeURIComponent(id)}`, {
     method: 'DELETE',
   })
   if (!res.ok) {
-    let message = `Request failed (${res.status} ${res.statusText})`
-    try {
-      const body = (await res.json()) as { detail?: string }
-      if (body.detail) {
-        message = body.detail
-      }
-    } catch {
-      // Ignore JSON parse errors
-    }
-    throw new Error(message)
+    throw new Error(await parseError(res))
   }
 }
 
 export async function search(req: SearchRequest): Promise<SearchResponse> {
-  const res = await fetch('/api/search', {
+  const res = await authFetch('/api/search', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(req),
@@ -136,7 +207,7 @@ export async function search(req: SearchRequest): Promise<SearchResponse> {
 }
 
 export async function ask(req: AskRequest): Promise<AskResponse> {
-  const res = await fetch('/api/ask', {
+  const res = await authFetch('/api/ask', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(req),

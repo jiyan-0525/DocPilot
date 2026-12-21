@@ -39,9 +39,7 @@ from sqlalchemy.orm import (
 DEFAULT_DATABASE_URL = (
     "postgresql+psycopg://docpilot:docpilot_password@localhost:5432/docpilot"
 )
-MIGRATION_FILE = (
-    Path(__file__).resolve().parents[2] / "migrations" / "001_init.sql"
-)
+MIGRATIONS_DIR = Path(__file__).resolve().parents[2] / "migrations"
 
 
 def get_database_url() -> str:
@@ -57,18 +55,39 @@ SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False
 
 
 def init_db() -> None:
-    """Apply the idempotent SQL migration when running against PostgreSQL."""
+    """Apply idempotent SQL migrations when running against PostgreSQL."""
     if engine.dialect.name != "postgresql":
         return
-    sql = MIGRATION_FILE.read_text(encoding="utf-8")
+    migration_files = sorted(MIGRATIONS_DIR.glob("*.sql"))
     with engine.begin() as conn:
         raw_conn = conn.connection.driver_connection
         if raw_conn is not None:
-            raw_conn.execute(sql)
+            for migration_file in migration_files:
+                raw_conn.execute(migration_file.read_text(encoding="utf-8"))
 
 
 class Base(DeclarativeBase):
     pass
+
+
+class User(Base):
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(
+        Text, primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    email: Mapped[str] = mapped_column(Text, nullable=False, unique=True)
+    password_hash: Mapped[str] = mapped_column(Text, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=_utcnow,
+        server_default=func.now(),
+    )
+
+    documents: Mapped[list[Document]] = relationship(
+        back_populates="user", cascade="all, delete-orphan"
+    )
 
 
 class Document(Base):
@@ -76,6 +95,9 @@ class Document(Base):
 
     id: Mapped[str] = mapped_column(
         Text, primary_key=True, default=lambda: str(uuid.uuid4())
+    )
+    user_id: Mapped[str | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), nullable=True, index=True
     )
     filename: Mapped[str] = mapped_column(Text, nullable=False)
     doc_type: Mapped[str] = mapped_column(Text, nullable=False, default="subject_42")
@@ -97,6 +119,7 @@ class Document(Base):
         server_default=func.now(),
     )
 
+    user: Mapped[User | None] = relationship(back_populates="documents")
     chunks: Mapped[list[DocumentChunk]] = relationship(
         back_populates="document", cascade="all, delete-orphan"
     )
@@ -138,6 +161,25 @@ def get_db() -> Iterator[Session]:
         yield session
 
 
+def create_user(
+    session: Session,
+    *,
+    email: str,
+    password_hash: str,
+) -> User:
+    """Persist a new User with a normalized lowercase email."""
+    user = User(email=email.strip().lower(), password_hash=password_hash)
+    session.add(user)
+    session.flush()
+    return user
+
+
+def get_user_by_email(session: Session, email: str) -> User | None:
+    """Return a User by case-insensitive email, or None if not found."""
+    stmt = select(User).where(User.email == email.strip().lower())
+    return session.scalar(stmt)
+
+
 def save_document(
     session: Session,
     *,
@@ -145,6 +187,7 @@ def save_document(
     storage_path: str,
     page_chunks: Sequence[tuple[int, str]],
     embeddings: Sequence[Sequence[float]] | None = None,
+    user_id: str | None = None,
 ) -> Document:
     """Persist a Document and its ``(page_number, content)`` chunks.
 
@@ -161,6 +204,7 @@ def save_document(
 
     status = "indexed" if embeddings is not None else "extracted"
     document = Document(
+        user_id=user_id,
         filename=filename,
         storage_path=storage_path,
         status=status,
@@ -179,22 +223,34 @@ def save_document(
     session.flush()
     return document
 
-def list_documents(session: Session) -> list[tuple[Document,int]]:
-    """Return all documents ordered newest first with their chunk count."""
+def list_documents(
+    session: Session,
+    *,
+    user_id: str | None = None,
+) -> list[tuple[Document, int]]:
+    """Return documents ordered newest first with their chunk count."""
     stmt = (
-        select(Document,
-        func.count(DocumentChunk.id).label("chunk_count"))
+        select(Document, func.count(DocumentChunk.id).label("chunk_count"))
         .outerjoin(DocumentChunk, DocumentChunk.document_id == Document.id)
         .group_by(Document.id)
         .order_by(Document.created_at.desc())
     )
+    if user_id is not None:
+        stmt = stmt.where(Document.user_id == user_id)
     return [(doc, int(count)) for doc, count in session.execute(stmt).all()]
 
 
-def delete_document(session: Session, document_id: str) -> Document | None:
+def delete_document(
+    session: Session,
+    document_id: str,
+    *,
+    user_id: str | None = None,
+) -> Document | None:
     """Delete a document (and cascade-delete its chunks). Returns it or None."""
     document = session.get(Document, document_id)
     if document is None:
+        return None
+    if user_id is not None and document.user_id != user_id:
         return None
     session.delete(document)
     session.flush()
@@ -224,6 +280,7 @@ def search_chunks_by_vector(
     *,
     top_k: int = 5,
     document_id: str | None = None,
+    user_id: str | None = None,
 ) -> list[tuple[DocumentChunk, float]]:
     """Return top-k ``(DocumentChunk, cosine_similarity)`` ordered by similarity.
 
@@ -245,6 +302,8 @@ def search_chunks_by_vector(
             .options(joinedload(DocumentChunk.document))
             .where(DocumentChunk.embedding.is_not(None))
         )
+        if user_id is not None:
+            stmt = stmt.join(DocumentChunk.document).where(Document.user_id == user_id)
         if document_id is not None:
             stmt = stmt.where(DocumentChunk.document_id == document_id)
         stmt = stmt.order_by(distance).limit(top_k)
@@ -257,6 +316,8 @@ def search_chunks_by_vector(
         .options(joinedload(DocumentChunk.document))
         .where(DocumentChunk.embedding.is_not(None))
     )
+    if user_id is not None:
+        stmt = stmt.join(DocumentChunk.document).where(Document.user_id == user_id)
     if document_id is not None:
         stmt = stmt.where(DocumentChunk.document_id == document_id)
     chunks = session.scalars(stmt).all()
@@ -278,6 +339,7 @@ def search_chunks_by_keyword(
     *,
     top_k: int = 5,
     document_id: str | None = None,
+    user_id: str | None = None,
 ) -> list[tuple[DocumentChunk, float]]:
     """Return top-k ``(DocumentChunk, score)`` using case-insensitive term overlap."""
     if top_k <= 0:
@@ -288,6 +350,8 @@ def search_chunks_by_keyword(
         return []
 
     stmt = select(DocumentChunk).options(joinedload(DocumentChunk.document))
+    if user_id is not None:
+        stmt = stmt.join(DocumentChunk.document).where(Document.user_id == user_id)
     if document_id is not None:
         stmt = stmt.where(DocumentChunk.document_id == document_id)
     chunks = session.scalars(stmt).all()

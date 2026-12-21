@@ -4,8 +4,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from docpilot.db import Base, save_document
-from docpilot.main import app, require_db
+from docpilot.db import Base, User, save_document
+from docpilot.main import app, get_current_user, require_db
 from docpilot.services.embedding_service import LocalHashEmbeddingProvider
 from docpilot.services.qa_service import (
     REFUSAL_MESSAGE,
@@ -137,13 +137,18 @@ def test_ask_endpoint_returns_answer_and_503_without_db(monkeypatch):
         storage_path="uploads/eval.pdf",
         page_chunks=chunks,
         embeddings=embedder.embed_texts([text for _, text in chunks]),
+        user_id="test-user",
     )
     session.commit()
 
     def _override_db():
         yield session
 
+    def _override_user():
+        return User(id="test-user", email="test@example.com", password_hash="x")
+
     app.dependency_overrides[require_db] = _override_db
+    app.dependency_overrides[get_current_user] = _override_user
     try:
         resp = client.post(
             "/ask",

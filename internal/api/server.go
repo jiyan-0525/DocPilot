@@ -38,6 +38,9 @@ func NewServerWithMaxUpload(rag *client.RAGClient, maxUploadBytes int64) *Server
 		maxUploadBytes: maxUploadBytes,
 	}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("POST /auth/register", s.handleRegister)
+	s.mux.HandleFunc("POST /auth/login", s.handleLogin)
+	s.mux.HandleFunc("GET /auth/me", s.handleMe)
 	s.mux.HandleFunc("POST /upload", s.handleUpload)
 	s.mux.HandleFunc("POST /documents", s.handleUpload)
 	s.mux.HandleFunc("GET /documents", s.handleListDocuments)
@@ -111,7 +114,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fullReader := io.MultiReader(bytes.NewReader(magic[:n]), file)
-	status, body, err := s.rag.Upload(r.Context(), header.Filename, fullReader)
+	ctx := client.WithAuthorization(r.Context(), r.Header.Get("Authorization"))
+	status, body, err := s.rag.Upload(ctx, header.Filename, fullReader)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{
 			"detail": "RAG service unreachable",
@@ -125,7 +129,8 @@ func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListDocuments(w http.ResponseWriter, r *http.Request) {
-	status, body, err := s.rag.ListDocuments(r.Context())
+	ctx := client.WithAuthorization(r.Context(), r.Header.Get("Authorization"))
+	status, body, err := s.rag.ListDocuments(ctx)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{
 			"detail": "RAG service unreachable",
@@ -147,7 +152,8 @@ func (s *Server) handleDeleteDocument(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	status, body, err := s.rag.DeleteDocument(r.Context(), id)
+	ctx := client.WithAuthorization(r.Context(), r.Header.Get("Authorization"))
+	status, body, err := s.rag.DeleteDocument(ctx, id)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{
 			"detail": "RAG service unreachable",
@@ -157,6 +163,29 @@ func (s *Server) handleDeleteDocument(w http.ResponseWriter, r *http.Request) {
 
 	if status == http.StatusNoContent {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+}
+
+func (s *Server) handleRegister(w http.ResponseWriter, r *http.Request) {
+	s.forwardJSON(w, r, s.rag.Register)
+}
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	s.forwardJSON(w, r, s.rag.Login)
+}
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	ctx := client.WithAuthorization(r.Context(), r.Header.Get("Authorization"))
+	status, body, err := s.rag.Me(ctx)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{
+			"detail": "RAG service unreachable",
+		})
 		return
 	}
 
@@ -201,7 +230,8 @@ func (s *Server) forwardJSON(
 		return
 	}
 
-	status, body, err := forward(r.Context(), payload)
+	ctx := client.WithAuthorization(r.Context(), r.Header.Get("Authorization"))
+	status, body, err := forward(ctx, payload)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{
 			"detail": "RAG service unreachable",

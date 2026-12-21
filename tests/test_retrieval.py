@@ -4,8 +4,8 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
-from docpilot.db import Base, Document, save_document
-from docpilot.main import app, require_db
+from docpilot.db import Base, Document, User, save_document
+from docpilot.main import app, get_current_user, require_db
 from docpilot.services.embedding_service import LocalHashEmbeddingProvider
 from docpilot.services.retrieval_service import retrieve_chunks
 
@@ -146,13 +146,18 @@ def test_search_endpoint_returns_ranked_results_with_page_numbers():
         storage_path="uploads/spec.pdf",
         page_chunks=chunks,
         embeddings=provider.embed_texts([text for _, text in chunks]),
+        user_id="test-user",
     )
     session.commit()
 
     def override_db():
         yield session
 
+    def override_user():
+        return User(id="test-user", email="test@example.com", password_hash="x")
+
     app.dependency_overrides[require_db] = override_db
+    app.dependency_overrides[get_current_user] = override_user
     try:
         client = TestClient(app)
         response = client.post(

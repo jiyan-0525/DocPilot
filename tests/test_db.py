@@ -5,7 +5,9 @@ from docpilot.db import (
     Base,
     Document,
     DocumentChunk,
+    create_user,
     delete_document,
+    get_user_by_email,
     list_documents,
     save_document,
 )
@@ -63,8 +65,27 @@ def _sqlite_session() -> Session:
 
 
 def test_models_mirror_migration_tables():
-    assert set(Base.metadata.tables) == {"documents", "document_chunks"}
+    assert set(Base.metadata.tables) == {"users", "documents", "document_chunks"}
+    assert "user_id" in Base.metadata.tables["documents"].columns
     assert "embedding" in Base.metadata.tables["document_chunks"].columns
+
+
+def test_create_and_get_user_by_email():
+    session = _sqlite_session()
+
+    user = create_user(
+        session,
+        email=" Alice@Example.com ",
+        password_hash="hashed-secret",
+    )
+    session.commit()
+
+    found = get_user_by_email(session, "alice@example.com")
+    assert found is not None
+    assert found.id == user.id
+    assert found.email == "alice@example.com"
+    assert found.password_hash == "hashed-secret"
+    assert get_user_by_email(session, "missing@example.com") is None
 
 
 def test_save_document_persists_document_and_page_chunks():

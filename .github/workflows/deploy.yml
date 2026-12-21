@@ -105,9 +105,13 @@ jobs:
         run: |
           set -euo pipefail
           for i in 1 2 3 4 5 6; do
-            if curl -fsS "$WEB_HEALTH_URL" && echo "" && curl -fsS "$WEB_DOCS_URL" && echo ""; then
-              echo "Smoke test passed."
-              exit 0
+            if curl -fsS "$WEB_HEALTH_URL" && echo ""; then
+              docs_status=$(curl -s -o /dev/null -w "%{http_code}" "$WEB_DOCS_URL")
+              if [ "$docs_status" = "401" ]; then
+                echo "Smoke test passed (healthz 200, documents 401)."
+                exit 0
+              fi
+              echo "Unexpected /api/documents status: $docs_status"
             fi
             echo "Attempt $i failed, retrying in 5s..."
             sleep 5

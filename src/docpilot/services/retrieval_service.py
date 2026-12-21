@@ -52,6 +52,7 @@ def retrieve_chunks(
     *,
     top_k: int = 5,
     document_id: str | None = None,
+    user_id: str | None = None,
     mode: RetrievalMode = "vector",
     embedding_provider: EmbeddingProvider | None = None,
 ) -> list[RetrievedChunk]:
@@ -61,7 +62,7 @@ def retrieve_chunks(
 
     if mode == "keyword":
         matches = search_chunks_by_keyword(
-            session, query, top_k=top_k, document_id=document_id
+            session, query, top_k=top_k, document_id=document_id, user_id=user_id
         )
         return [_to_retrieved_chunk(chunk, score) for chunk, score in matches]
 
@@ -80,6 +81,6 @@ def retrieve_chunks(
 
     query_embedding = provider.embed_query(query)
     matches = search_chunks_by_vector(
-        session, query_embedding, top_k=top_k, document_id=document_id
+        session, query_embedding, top_k=top_k, document_id=document_id, user_id=user_id
     )
     return [_to_retrieved_chunk(chunk, score) for chunk, score in matches]

@@ -248,6 +248,7 @@ def answer_question(
     *,
     top_k: int = 5,
     document_id: str | None = None,
+    user_id: str | None = None,
     mode: RetrievalMode = "vector",
     min_score: float = DEFAULT_MIN_SCORE,
     embedding_provider: EmbeddingProvider | None = None,
@@ -270,6 +271,7 @@ def answer_question(
         cleaned,
         top_k=top_k,
         document_id=document_id,
+        user_id=user_id,
         mode=mode,
         embedding_provider=embedding_provider,
     )
