@@ -16,11 +16,8 @@
 
 <!--*Go API • Python RAG • TypeScript web UI (planned) • PostgreSQL + pgvector • Docker • Scaleway*-->
 <br />
-<!-- ![DocPilot UI Overview](docs/images/ui-overview.png) -->
 </div>
 DocPilot is a RAG (retrieval-augmented generation) system for PDF documents. It combines a Go API gateway for upload validation and routing, a Python FastAPI service for PDF parsing, chunking, embeddings, retrieval, and question answering, a React/TypeScript web UI, and PostgreSQL with pgvector for semantic search. Every answer cites the page and section it came from, so you can verify the source instead of trusting the model.
-
-> **Latest update — 18.12.2026:** DocPilot is containerized and deployed end-to-end on Microsoft Azure (Container Apps + ACI pgvector) with a GitHub Actions CI/CD pipeline (`.github/workflows/deploy.yml`). See [docs/AzureDeploy12-18.md](docs/AzureDeploy12-18.md), [docs/Embeddings12-17.md](docs/Embeddings12-17.md), and [docs/SQLAlchemy12-15.md](docs/SQLAlchemy12-15.md) for details.
 
 ## Overview
 
@@ -32,42 +29,11 @@ DocPilot is a portfolio project that demonstrates:
 - PostgreSQL + pgvector for vector search
 - Docker, CI/CD, and cloud deployment (Microsoft Azure)
 
-## Demo
+## Screenshots
 
-### Upload (working now)
-
-```bash
-curl -F "file=@sample.pdf" http://localhost:8000/upload
-```
-
-Response from a two-page test PDF:
-
-```json
-{
-  "filename": "sample.pdf",
-  "saved_to": "uploads/sample.pdf",
-  "pages": 2,
-  "chunks": 1,
-  "preview": "DocPilot sample document. Page one describes the mandatory features.\nPage two lists evaluation criteria and forbidden rules.\n"
-}
-```
-
-### Question answering (`POST /ask`)
-
-```bash
-curl -X POST http://localhost:8080/ask \
-  -H "Content-Type: application/json" \
-  -d '{"question": "What are the mandatory features?", "top_k": 5, "mode": "vector"}'
-```
-
-Answers cite the page and section of every claim:
-
-```text
-Q: What are the mandatory features?
-
-A: The project must implement user login and file upload [p. 1, Mandatory features].
-   Evaluation focuses on error handling [p. 2, Evaluation criteria].
-```
+| Sign-in / Registration | RAG Workspace |
+| --- | --- |
+| ![DocPilot Sign-in](docs/images/ui-auth.jpg) | ![DocPilot Workspace](docs/images/ui-workspace.jpg) |
 
 ## Architecture
 
@@ -75,27 +41,25 @@ A: The project must implement user login and file upload [p. 1, Mandatory featur
 User
  │
  ▼
-React/TypeScript Web UI (web/)    upload, search, ask with citations
+React/TypeScript Web UI (web/)    login/register, upload, search, ask with citations
  │
  ▼
-Go API (cmd/api)                  validation (%PDF-, size limit), proxy, auth (planned)
+Go API (cmd/api)                  validation (%PDF-, size limit), rate limiting, auth/API proxy
  │
  ▼
-Python RAG Service (src/docpilot) parse, chunk, embed, retrieve, generate
+Python RAG Service (src/docpilot) auth (JWT + Argon2), parse, chunk, embed, retrieve, generate
  │
- ├── PostgreSQL + pgvector        document metadata, chunks, vectors
- ├── Local storage (uploads/)     raw PDFs (object storage later)
+ ├── PostgreSQL + pgvector        users, document metadata, chunks, vectors
+ ├── Local storage (uploads/)     raw PDFs
  └── LLM / embedding API          Gemini / Scaleway / OpenAI-compatible APIs (or local hash)
 ```
 
 | Layer | Language | Responsibility |
 | --- | --- | --- |
-| Web UI | TypeScript (React + Vite) | Document upload, search, question entry, answer and citation display |
-| API gateway | Go (`cmd/api`) | Public endpoints (`/healthz`, `/upload`, `/documents`, `/search`, `/ask`), PDF validation, proxying to Python |
-| RAG service | Python (FastAPI) | PDF parsing, chunking, embeddings, retrieval, answer generation, citations |
-| Data | PostgreSQL + pgvector | Metadata, chunks, cosine similarity search |
-
-See [docs/DevPlan12-10.md](docs/DevPlan12-10.md) and [docs/archive/DEV_PLAN.md](docs/archive/DEV_PLAN.md) for the development plan and roadmap.
+| Web UI | TypeScript (React + Vite) | Login/register, document upload, search, question entry, answer and citation display |
+| API gateway | Go (`cmd/api`) | Public endpoints (`/healthz`, `/auth/*`, `/upload`, `/documents`, `/search`, `/ask`), PDF validation, per-IP rate limiting, proxying to Python |
+| RAG service | Python (FastAPI) | User auth (JWT + Argon2), PDF parsing, chunking, embeddings, retrieval, answer generation, citations |
+| Data | PostgreSQL + pgvector | Users, metadata, chunks, cosine similarity search |
 
 ## Getting Started
 
@@ -170,13 +134,12 @@ cd web && npm run lint && npm run build     # Web lint & production build
 
 ```text
 cmd/api/           Go API gateway entry point
-cmd/cli/           CLI stub
 internal/          Go packages (api, client, storage)
 web/               React + TypeScript web UI (Vite)
 src/docpilot/      Python RAG service (FastAPI)
 migrations/        PostgreSQL schema
 tests/             Python tests (pytest)
-docs/              Development plan, dated notes (e.g. docs/AzureDeploy12-18.md), and archived plans
+docs/              Architecture & deployment notes (e.g. docs/AzureDeploy12-18.md) and screenshots
 ```
 
 ## Tech Stack
@@ -194,22 +157,14 @@ docs/              Development plan, dated notes (e.g. docs/AzureDeploy12-18.md)
 | CI/CD | GitHub Actions (CI/CD) |
 | Containers | Docker |
 
-## Status
+## Features
 
-**Completed**
-
-- Python FastAPI service (`/healthz`, `/upload`, `/documents`, `/search`, `/ask`)
+- Python FastAPI service (`/healthz`, `/auth/register`, `/auth/login`, `/auth/me`, `/upload`, `/documents`, `/search`, `/ask`)
+- Multi-user JWT authentication (`PyJWT` + Argon2 via `pwdlib`) and per-user document/search isolation (`migrations/002_users.sql`)
 - PDF upload with filename sanitization, local storage, text extraction, and page-numbered chunking
 - SQLAlchemy + pgvector persistence (`src/docpilot/db.py`) when `DATABASE_URL` is set
 - Vector & keyword retrieval and embeddings (`LocalHashEmbeddingProvider`, Scaleway, OpenAI-compatible)
 - Question answering with page-numbered citations
-- Go API gateway (`GET /healthz`, `POST /upload`, `POST /documents`, `GET /documents`, `DELETE /documents/{id}`, `POST /search`, `POST /ask`) with `%PDF-` magic-byte and size validation
-- React + TypeScript web UI (`web/`)
+- Go API gateway (`GET /healthz`, `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /upload`, `POST /documents`, `GET /documents`, `DELETE /documents/{id}`, `POST /search`, `POST /ask`) with `%PDF-` magic-byte/size validation and per-IP rate limiting
+- React + TypeScript web UI (`web/`) with login/register screen and token management
 - Containerization (`Dockerfile.api`, `Dockerfile.rag`, `Dockerfile.web`) and Azure Container Apps deployment + GitHub Actions CI/CD pipeline
-
-**Planned / In progress**
-
-- Authentication
-- A2A Server (`/.well-known/agent.json`, `message/send` exposing `/ask` with page-numbered citations)
-
-See [docs/DevPlan12-10.md](docs/DevPlan12-10.md) and [docs/archive/DEV_PLAN.md](docs/archive/DEV_PLAN.md) for the full roadmap.

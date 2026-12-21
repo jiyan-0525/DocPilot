@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"time"
 
 	"docpilot/internal/client"
 )
@@ -14,6 +15,8 @@ import (
 const (
 	DefaultMaxUploadBytes int64 = 20 << 20 // 20 MB
 	maxSearchBodyBytes    int64 = 1 << 20  // 1 MB
+	authRateLimit               = 10       // requests per minute per IP
+	apiRateLimit                = 60       // requests per minute per IP
 )
 
 var pdfMagic = []byte("%PDF-")
@@ -22,6 +25,8 @@ type Server struct {
 	rag            *client.RAGClient
 	mux            *http.ServeMux
 	maxUploadBytes int64
+	authLimiter    *RateLimiter
+	apiLimiter     *RateLimiter
 }
 
 func NewServer(rag *client.RAGClient) *Server {
@@ -36,17 +41,19 @@ func NewServerWithMaxUpload(rag *client.RAGClient, maxUploadBytes int64) *Server
 		rag:            rag,
 		mux:            http.NewServeMux(),
 		maxUploadBytes: maxUploadBytes,
+		authLimiter:    NewRateLimiter(authRateLimit, time.Minute),
+		apiLimiter:     NewRateLimiter(apiRateLimit, time.Minute),
 	}
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
-	s.mux.HandleFunc("POST /auth/register", s.handleRegister)
-	s.mux.HandleFunc("POST /auth/login", s.handleLogin)
-	s.mux.HandleFunc("GET /auth/me", s.handleMe)
-	s.mux.HandleFunc("POST /upload", s.handleUpload)
-	s.mux.HandleFunc("POST /documents", s.handleUpload)
-	s.mux.HandleFunc("GET /documents", s.handleListDocuments)
-	s.mux.HandleFunc("DELETE /documents/{id}", s.handleDeleteDocument)
-	s.mux.HandleFunc("POST /search", s.handleSearch)
-	s.mux.HandleFunc("POST /ask", s.handleAsk)
+	s.mux.HandleFunc("POST /auth/register", s.authLimiter.Middleware(s.handleRegister))
+	s.mux.HandleFunc("POST /auth/login", s.authLimiter.Middleware(s.handleLogin))
+	s.mux.HandleFunc("GET /auth/me", s.apiLimiter.Middleware(s.handleMe))
+	s.mux.HandleFunc("POST /upload", s.apiLimiter.Middleware(s.handleUpload))
+	s.mux.HandleFunc("POST /documents", s.apiLimiter.Middleware(s.handleUpload))
+	s.mux.HandleFunc("GET /documents", s.apiLimiter.Middleware(s.handleListDocuments))
+	s.mux.HandleFunc("DELETE /documents/{id}", s.apiLimiter.Middleware(s.handleDeleteDocument))
+	s.mux.HandleFunc("POST /search", s.apiLimiter.Middleware(s.handleSearch))
+	s.mux.HandleFunc("POST /ask", s.apiLimiter.Middleware(s.handleAsk))
 	return s
 }
 
