@@ -38,13 +38,13 @@ DocPilot is a portfolio project that demonstrates:
 ## Architecture
 
 ```mermaid
-flowchart TD
-    User["User (Browser)"] --> Web["React / TypeScript Web UI (web/) - Login, Upload, Search, Ask"]
-    Web -->|"HTTPS /api/*"| Go["Go API Gateway (cmd/api) - PDF Validation, Rate Limit, Proxy"]
-    Go -->|"HTTP + Bearer JWT"| Py["Python RAG Service (src/docpilot) - JWT Auth, PyMuPDF, Chunking, QA"]
-    Py --> DB[("PostgreSQL + pgvector - Users, Documents, Vector Chunks")]
-    Py --> Store["Local Storage (uploads/) - Raw PDFs"]
-    Py --> LLM["LLM & Embedding APIs - Gemini, OpenAI-compatible, Local Hash"]
+flowchart LR
+    User["User"] --> Web["Web UI (React)"]
+    Web -->|"HTTPS /api/*"| Go["Go API (Validation & Rate Limit)"]
+    Go -->|"JWT"| Py["Python RAG (FastAPI)"]
+    Py --> DB[("PostgreSQL + pgvector")]
+    Py --> Store["uploads/ (PDFs)"]
+    Py --> LLM["Gemini / Embeddings"]
 ```
 
 | Layer | Language | Responsibility |
