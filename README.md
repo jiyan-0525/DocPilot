@@ -11,10 +11,6 @@
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL%20%28pgvector%29-4169E1.svg?style=flat-square&logo=postgresql&logoColor=white)](https://github.com/pgvector/pgvector)
 [![Docker](https://img.shields.io/badge/Docker-2496ED.svg?style=flat-square&logo=docker&logoColor=white)](https://www.docker.com)
 [![Azure](https://img.shields.io/badge/Microsoft%20Azure-0078D4.svg?style=flat-square&logo=microsoftazure&logoColor=white)](https://azure.microsoft.com)
-<!--[![Scaleway](https://img.shields.io/badge/Scaleway-4F0599?style=flat-square&logo=scaleway&logoColor=white)](https://www.scaleway.com)-->
-<!--[![DigitalOcean](https://img.shields.io/badge/DigitalOcean-0080FF?style=flat-square&logo=digitalocean&logoColor=white)](https://www.digitalocean.com)-->
-
-<!--*Go API • Python RAG • TypeScript web UI (planned) • PostgreSQL + pgvector • Docker • Scaleway*-->
 <br />
 </div>
 DocPilot is a RAG (retrieval-augmented generation) system for PDF documents. It combines a Go API gateway for upload validation and routing, a Python FastAPI service for PDF parsing, chunking, embeddings, retrieval, and question answering, a React/TypeScript web UI, and PostgreSQL with pgvector for semantic search. Every answer cites the page and section it came from, so you can verify the source instead of trusting the model.
@@ -168,19 +164,16 @@ DocPilot/
 | PDF parsing | PyMuPDF |
 | Chunking | LangChain Text Splitters |
 | Database | PostgreSQL + pgvector |
-| ORM | SQLAlchemy (Python service; schema source of truth is `migrations/001_init.sql`) |
+| ORM | SQLAlchemy (Python service; schema source of truth is `migrations/`) |
 | Cloud | Microsoft Azure (Container Apps, Container Registry, Container Instances) |
 | CI/CD | GitHub Actions (CI/CD) |
 | Containers | Docker |
 
 ## Features
 
-- Python FastAPI service (`/healthz`, `/auth/register`, `/auth/login`, `/auth/me`, `/upload`, `/documents`, `/search`, `/ask`)
-- Multi-user JWT authentication (`PyJWT` + Argon2 via `pwdlib`) and per-user document/search isolation (`migrations/002_users.sql`)
-- PDF upload with filename sanitization, local storage, text extraction, and page-numbered chunking
-- SQLAlchemy + pgvector persistence (`src/docpilot/db.py`) when `DATABASE_URL` is set
-- Vector & keyword retrieval and embeddings (`LocalHashEmbeddingProvider`, Scaleway, OpenAI-compatible)
-- Question answering with page-numbered citations
-- Go API gateway (`GET /healthz`, `POST /auth/register`, `POST /auth/login`, `GET /auth/me`, `POST /upload`, `POST /documents`, `GET /documents`, `DELETE /documents/{id}`, `POST /search`, `POST /ask`) with `%PDF-` magic-byte/size validation and per-IP rate limiting
-- React + TypeScript web UI (`web/`) with login/register screen and token management
-- Containerization (`Dockerfile.api`, `Dockerfile.rag`, `Dockerfile.web`) and Azure Container Apps deployment + GitHub Actions CI/CD pipeline
+- **Multi-user Auth**: Argon2 password hashing, HS256 JWT (`PyJWT`), and per-user document/search isolation (`migrations/002_users.sql`)
+- **PDF Ingestion & RAG**: `%PDF-` magic-byte/size validation, filename sanitization, PyMuPDF text extraction, page-numbered chunking, and vector/keyword retrieval via `pgvector`
+- **Grounded QA**: Answers with page-numbered citations; supports Gemini, Scaleway, OpenAI-compatible APIs, and local fallbacks
+- **API Gateway**: Go gateway with per-IP fixed-window rate limiting and typed HTTP proxying to the Python RAG service
+- **Web UI**: React + TypeScript workspace with authentication, upload, search, and inline citations
+- **Deployment**: Multi-stage Docker builds (`Dockerfile.api`, `Dockerfile.rag`, `Dockerfile.web`), GitHub Actions CI/CD, and Azure Container Apps
